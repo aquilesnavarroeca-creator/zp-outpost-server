@@ -1,5 +1,27 @@
+// Abre objeto principal de configuración de Wrangler
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
   "name": "zp-outpost-server",
-  "compatibility_date": "2026-12-01"
+  "main": "src/index.js",
+  "compatibility_date": "2026-01-01",
+
+  // Abre configuración de enlaces (bindings) a Durable Objects
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ZOMBIE_ROOM", // Nombre con el que accedemos a la sala desde el código
+        "class_name": "ZombieRoom" // Nombre de la clase en src/index.js
+      }
+    ]
+  },
+  // Cierra configuración de bindings
+
+  // Abre migraciones (obligatorio para registrar Durable Objects en plan Free)
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["ZombieRoom"]
+    }
+  ]
+  // Cierra migraciones
 }
+// Cierra objeto principal de configuración
