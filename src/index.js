@@ -158,22 +158,28 @@ export class ZombieRoom extends DurableObject {
 // =====================================================================
 //  WORKER PRINCIPAL: ENRUTA AL DURABLE OBJECT DE LA SALA
 // =====================================================================
-// Abre objeto exportado del Worker
+// Abrimos el objeto exportado del Worker principal
 export default {
-  // Abre función fetch principal del Worker
+  // Abrimos la función fetch principal que enruta cada conexión a su sala
   async fetch(request, env) {
+    // Parseamos la URL entrante para leer el parámetro ?room=
     const url = new URL(request.url);
 
-    // Permite elegir sala por URL (?room=sala1), por defecto "principal"
-    const roomName = url.searchParams.get("room") || "principal";
+    // Leemos el nombre de la sala (usamos "latam" por defecto para crear una instancia nueva)
+    const roomName = url.searchParams.get("room") || "latam";
 
-    // Obtiene la instancia única del Durable Object para esa sala
+    // Generamos el ID determinístico del Durable Object para ese nombre de sala
     const id = env.ZOMBIE_ROOM.idFromName(roomName);
-    const room = env.ZOMBIE_ROOM.get(id);
 
-    // Reenvía la petición (WebSocket) directo a la sala
+    // Abrimos el contenedor de opciones con el hint de Sudamérica
+    const opcionesUbicacion = {
+      locationHint: "sam"
+    }; // Cerramos el contenedor opcionesUbicacion
+
+    // Obtenemos la sala pasando las opciones (solo aplica la primera vez que se crea la sala)
+    const room = env.ZOMBIE_ROOM.get(id, opcionesUbicacion);
+
+    // Reenviamos la petición WebSocket directo a la sala
     return room.fetch(request);
-  }
-  // Cierra función fetch principal del Worker
-};
-// Cierra objeto exportado del Worker
+  } // Cerramos la función fetch principal del Worker
+}; // Cerramos el objeto exportado del Worker principal
