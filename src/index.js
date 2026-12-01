@@ -12,6 +12,11 @@ const ZOMBIE_INFECTED_HP = 1000; // Vida de un humano recién infectado
 const RIFLE_DAMAGE = 45; // Daño por bala al cuerpo
 const RIFLE_HEADSHOT_DAMAGE = 95; // Daño por bala a la cabeza
 const CLAW_MAX_RANGE = 3.5; // Distancia máxima validada en el servidor para la garra (en metros)
+const COMBO_WINDOW_MS = 3500; // Tiempo en milisegundos antes de que se cierre un combo
+const DAMAGE_PER_AP = 200; // Daño necesario para ganar 1 Ammo Pack
+const AP_KILL_BONUS = 3; // Ammo Packs extra por matar a un Zombie
+const AP_INFECT_BONUS = 2; // Ammo Packs que gana un Zombie al infectar a un Humano
+const XP_PER_LEVEL_BASE = 10; // XP necesaria para subir de nivel (se multiplica por el nivel actual)
 
 // =====================================================================
 //  DURABLE OBJECT: SALA ZOMBIE PLAGUE (HASTA 32 JUGADORES)
@@ -47,6 +52,117 @@ export class ZombieRoom extends DurableObject {
     return null;
   } // Cerramos el método buscarJugadorPorId
 
+  // Abrimos el método que entrega Ammo Packs y XP a un jugador y verifica si subió de nivel
+  otorgarRecompensa(socket, player, apGanados, motivo = "") {
+    // Abrimos condicional: si no ganó al menos 1 AP, no hacemos nada
+    if (apGanados <= 0) {
+      return;
+    } // Cerramos condicional de validación de apGanados
+
+    // Sumamos los Ammo Packs gastables y la XP acumulada
+    player.ammoPacks += apGanados;
+    player.xp += apGanados;
+
+    let subioDeNivel = false;
+    let xpNecesaria = player.level * XP_PER_LEVEL_BASE;
+
+    // Abrimos bucle while: permite subir varios niveles seguidos si ganó muchos AP de golpe
+    while (player.xp >= xpNecesaria) {
+      player.xp -= xpNecesaria;
+      player.level++;
+      subioDeNivel = true;
+      xpNecesaria = player.level * XP_PER_LEVEL_BASE;
+    } // Cerramos bucle while de subida de nivel
+
+    // Abrimos el contenedor objeto con las estadísticas actualizadas del jugador
+    const paqueteStats = {
+      type: "stats_update",
+      level: player.level,
+      xp: player.xp,
+      xpNext: xpNecesaria,
+      ammoPacks: player.ammoPacks,
+      apGanados: apGanados,
+      motivo: motivo,
+      levelUp: subioDeNivel
+    }; // Cerramos el contenedor objeto paqueteStats
+
+    // Enviamos la actualización únicamente al jugador que ganó la recompensa
+    // Abrimos bloque try para evitar errores si el socket se cerró justo en ese instante
+    try {
+      socket.send(JSON.stringify(paqueteStats));
+    } catch (e) {
+      // El socket caído se limpia en el evento close
+    } // Cerramos bloque try/catch de envío de stats
+
+    // Abrimos condicional: si subió de nivel, avisamos a toda la sala para generar ambiente
+    if (subioDeNivel) {
+      // Abrimos el contenedor objeto de anuncio global de nuevo nivel
+      const avisoNivel = {
+        type: "level_up_global",
+        id: player.id,
+        level: player.level
+      }; // Cerramos el contenedor objeto avisoNivel
+      this.broadcast(avisoNivel, socket);
+      console.log(`[LVL] Jugador ID ${player.id} subió al Nivel ${player.level}!`);
+    } // Cerramos condicional de aviso global de nivel
+  } // Cerramos el método otorgarRecompensa
+
+  // Abrimos el método que cierra el combo activo de un jugador y convierte el daño en Ammo Packs
+  cerrarComboJugador(socket, player) {
+    // Abrimos condicional: si no tenía daño acumulado, salimos
+    if (player.comboDamage <= 0) {
+      return;
+    } // Cerramos condicional de combo vacío
+
+    // Calculamos cuántos Ammo Packs genera el daño acumulado del combo
+    let apGanados = Math.floor(player.comboDamage / DAMAGE_PER_AP);
+
+    // Abrimos condicional: si superó 1000 de daño en un solo combo, damos +2 AP de bonus
+    if (player.comboDamage >= 1000) {
+      apGanados += 2;
+    } // Cerramos condicional de bonus de combo alto
+
+    const danioFinal = player.comboDamage;
+    const golpesFinal = player.comboHits;
+
+    // Reseteamos el estado del combo del jugador
+    player.comboDamage = 0;
+    player.comboHits = 0;
+    player.comboEndTime = 0;
+
+    // Abrimos el contenedor objeto de cierre de combo para que el HUD muestre el resultado
+    const paqueteFinCombo = {
+      type: "combo_end",
+      damage: danioFinal,
+      hits: golpesFinal,
+      apGanados: apGanados
+    }; // Cerramos el contenedor objeto paqueteFinCombo
+
+    // Abrimos bloque try para avisar al cliente el cierre de su combo
+    try {
+      socket.send(JSON.stringify(paqueteFinCombo));
+    } catch (e) {
+      // Se limpia en close
+    } // Cerramos bloque try/catch de envío de combo_end
+
+    // Si el combo alcanzó para ganar al menos 1 Ammo Pack, lo acreditamos
+    if (apGanados > 0) {
+      this.otorgarRecompensa(socket, player, apGanados, `COMBO (${danioFinal} DMG)`);
+    } // Cerramos condicional de acreditación de AP por combo
+  } // Cerramos el método cerrarComboJugador
+
+  // Abrimos el método que revisa cada segundo si algún jugador terminó su ventana de combo
+  revisarCombosVencidos() {
+    const ahora = Date.now();
+    // Abrimos bucle sobre cada par [socket, player] conectado en la sala
+    for (const [socket, player] of this.players.entries()) {
+      // Abrimos condicional: si tiene combo activo y ya pasó el tiempo límite, lo cerramos
+      if (player.comboDamage > 0 && ahora >= player.comboEndTime) {
+        this.cerrarComboJugador(socket, player);
+      } // Cerramos condicional de vencimiento de combo
+    } // Cerramos el bucle de revisión de combos
+  } // Cerramos el método revisarCombosVencidos
+
   // Abrimos el método que enciende el reloj de rondas si estaba apagado
   iniciarRelojSala() {
     // Abrimos condicional: creamos el intervalo solo si no existe uno corriendo
@@ -72,6 +188,7 @@ export class ZombieRoom extends DurableObject {
 
   // Abrimos el método que avanza el estado de la ronda cada segundo
   tickRonda() {
+    this.revisarCombosVencidos();
     // Abrimos condicional: si no llegamos al mínimo de jugadores, volvemos a esperar
     if (this.players.size < MIN_PLAYERS_TO_START) {
       // Abrimos condicional: si veníamos de una partida activa, reseteamos a todos
@@ -287,7 +404,13 @@ export class ZombieRoom extends DurableObject {
       pitch: 0,
       isZombie: false,
       alive: true,
-      hp: HUMAN_HP
+      hp: HUMAN_HP,
+      level: 1,
+      xp: 0,
+      ammoPacks: 0,
+      comboDamage: 0,
+      comboHits: 0,
+      comboEndTime: 0
     }; // Cerramos el contenedor player
 
     // Registramos al jugador y encendemos el reloj de rondas
@@ -303,6 +426,13 @@ export class ZombieRoom extends DurableObject {
       players: snapshot,
       roundState: this.roundState,
       seconds: this.roundTimer
+      // Abrimos contenedor objeto stats iniciales
+      stats: {
+        level: player.level,
+        xp: player.xp,
+        xpNext: player.level * XP_PER_LEVEL_BASE,
+        ammoPacks: player.ammoPacks
+      } // Cerramos contenedor objeto stats iniciales
     }; // Cerramos el contenedor paqueteWelcome
     server.send(JSON.stringify(paqueteWelcome));
 
@@ -387,6 +517,22 @@ export class ZombieRoom extends DurableObject {
           // Avisamos a toda la sala el impacto (la víctima aplica el knockback y el atacante ve el hit)
           this.broadcast(paqueteDanio);
 
+          // Acumulamos el daño y los golpes en el combo activo del atacante y extendemos su reloj
+          player.comboDamage += danio;
+          player.comboHits++;
+          player.comboEndTime = Date.now() + COMBO_WINDOW_MS;
+
+          // Abrimos el contenedor objeto para actualizar el cartel de combo en vivo del atacante
+          const paqueteCombo = {
+            type: "combo_update",
+            damage: player.comboDamage,
+            hits: player.comboHits,
+            apEstimados: Math.floor(player.comboDamage / DAMAGE_PER_AP)
+          }; // Cerramos el contenedor objeto paqueteCombo
+
+          // Enviamos el combo en vivo solo al humano que está disparando
+          server.send(JSON.stringify(paqueteCombo));
+
           // Abrimos condicional: si el Zombie se quedó sin vida, lo marcamos muerto y revisamos victoria
           if (victima.hp <= 0) {
             victima.alive = false;
@@ -398,6 +544,9 @@ export class ZombieRoom extends DurableObject {
               isHeadshot: esCabeza
             }; // Cerramos el contenedor paqueteMuerte
             this.broadcast(paqueteMuerte);
+            // Cerramos el combo inmediatamente y sumamos el bonus de Ammo Packs por eliminación
+            this.cerrarComboJugador(server, player);
+            this.otorgarRecompensa(server, player, AP_KILL_BONUS, "ZOMBIE ELIMINADO");
             console.log(`[KILL] Humano #${player.id} eliminó al Zombie #${victima.id}${esCabeza ? " (HEADSHOT)" : ""}`);
             this.verificarFinDeRonda();
           } // Cerramos condicional de muerte de zombie
@@ -438,6 +587,7 @@ export class ZombieRoom extends DurableObject {
 
             // Notificamos la infección a toda la sala
             this.broadcast(paqueteContagio);
+            this.otorgarRecompensa(server, player, AP_INFECT_BONUS, "HUMANO INFECTADO");
             console.log(`[INFECT] Zombie #${player.id} infectó al Humano #${victima.id} (dist: ${distancia.toFixed(2)}m)`);
 
             // Revisamos si era el último humano vivo para terminar la ronda al instante
