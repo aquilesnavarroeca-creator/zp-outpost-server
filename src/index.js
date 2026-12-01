@@ -425,7 +425,7 @@ export class ZombieRoom extends DurableObject {
       id: player.id,
       players: snapshot,
       roundState: this.roundState,
-      seconds: this.roundTimer
+      seconds: this.roundTimer,
       // Abrimos contenedor objeto stats iniciales
       stats: {
         level: player.level,
