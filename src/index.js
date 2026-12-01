@@ -57,22 +57,43 @@ export class ZombieRoom extends DurableObject {
     // Avisa al resto de la sala que entró un jugador nuevo
     this.broadcast({ type: "join", player }, server);
 
-    // Abre listener de mensajes entrantes desde este jugador
+    // === INICIO: Logs de auditoría y Ping/Pong en ZombieRoom ===
+    
+    // Registramos en los logs de Cloudflare cuando entra un jugador y cuántos hay en la sala
+    console.log(`[JOIN] Jugador ID ${player.id} conectado. Total en sala: ${this.players.size}/${MAX_PLAYERS}`);
+    
+    // Abrimos el listener 'message' para procesar cada paquete que envía este cliente
     server.addEventListener("message", (event) => {
-      // Abre bloque try para evitar caídas por mensajes mal formados
+      // Abrimos bloque try para leer el JSON sin que un paquete corrupto corte la ejecución
       try {
+        // Convertimos el texto recibido a objeto JavaScript
         const msg = JSON.parse(event.data);
-
-        // Abre condicional si el mensaje es una actualización de movimiento
+    
+        // Abrimos condicional: si el cliente pide medir latencia (ping), le devolvemos su marca de tiempo
+        if (msg.type === "ping") {
+          // Abrimos el objeto de respuesta pong con el mismo timestamp 't' que mandó el cliente
+          const respuestaPong = {
+            type: "pong",
+            t: msg.t
+          }; // Cerramos el objeto respuestaPong
+    
+          // Respondemos el pong únicamente al jugador que consultó (sin reenviarlo al resto)
+          server.send(JSON.stringify(respuestaPong));
+          // Cortamos la ejecución de este paquete porque ya fue atendido
+          return;
+        } // Cerramos condicional de evento 'ping'
+    
+        // Abrimos condicional: si el cliente envía una actualización de movimiento
         if (msg.type === "move") {
+          // Actualizamos las coordenadas y rotación del jugador en la memoria de la sala
           player.x = msg.x;
           player.y = msg.y;
           player.z = msg.z;
           player.yaw = msg.yaw;
           player.pitch = msg.pitch;
-
-          // Reenvía la nueva posición a todos los demás jugadores
-          this.broadcast({
+    
+          // Abrimos el objeto paqueteMove que vamos a retransmitir al resto de los jugadores
+          const paqueteMove = {
             type: "move",
             id: player.id,
             x: player.x,
@@ -80,21 +101,35 @@ export class ZombieRoom extends DurableObject {
             z: player.z,
             yaw: player.yaw,
             pitch: player.pitch
-          }, server);
-        }
-        // Cierra condicional de movimiento
+          }; // Cerramos el objeto paqueteMove
+    
+          // Retransmitimos la nueva posición a todos los demás clientes excepto al emisor
+          this.broadcast(paqueteMove, server);
+        } // Cerramos condicional de evento 'move'
       } catch (err) {
-        // Ignora paquetes inválidos
-      }
-      // Cierra bloque try/catch
-    });
-    // Cierra listener de mensajes
-
-    // Abre listener de desconexión del jugador
+        // Registramos el error en Observability si llegó un paquete roto o ilegible
+        console.error(`[ERROR] Paquete inválido del jugador ID ${player.id}:`, err.message, "| Crudo:", event.data);
+      } // Cerramos el bloque try/catch
+    }); // Cerramos el listener 'message'
+    
+    // Abrimos el listener 'close' para limpiar y auditar cuando un jugador cierra la pestaña
     server.addEventListener("close", () => {
-      this.players.delete(server); // Libera el slot
-      this.broadcast({ type: "leave", id: player.id }); // Avisa a los demás
-    });
+      // Eliminamos al jugador del mapa de conexiones activas
+      this.players.delete(server);
+    
+      // Abrimos el objeto de aviso de desconexión
+      const paqueteLeave = {
+        type: "leave",
+        id: player.id
+      }; // Cerramos el objeto paqueteLeave
+    
+      // Avisamos al resto de los jugadores para que borren su modelo 3D
+      this.broadcast(paqueteLeave);
+      // Registramos la salida en los logs de Cloudflare
+      console.log(`[LEAVE] Jugador ID ${player.id} desconectado. Restantes: ${this.players.size}/${MAX_PLAYERS}`);
+    }); // Cerramos el listener 'close'
+    
+    // === FIN: Logs de auditoría y Ping/Pong en ZombieRoom ===
     // Cierra listener de desconexión
 
     // Devuelve el socket cliente al navegador
