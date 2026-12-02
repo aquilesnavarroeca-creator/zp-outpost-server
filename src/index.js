@@ -216,8 +216,8 @@ var ZombieRoom = class extends DurableObject {
       p.isZombie = false;
       p.alive = true;
       p.hp = HUMAN_HP;
+      p.crouch = false;   // ✅ adentro del bucle
     }
-    p.crouch = false;
     this.roundState = "COUNTDOWN";
     this.roundTimer = PREP_SECONDS;
     const listaJugadores = Array.from(this.players.values());
