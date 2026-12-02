@@ -122,13 +122,18 @@ var ZombieRoom = class extends DurableObject {
   }
   // Cerramos el método revisarCombosVencidos
   // Abrimos el método que enciende el reloj de rondas si estaba apagado
+  // Abrimos el método iniciarRelojSala: reinicia de forma limpia el intervalo de 1 segundo de la sala
   iniciarRelojSala() {
-    if (!this.loopId) {
-      this.loopId = setInterval(() => {
-        this.tickRonda();
-      }, 1e3);
-    }
-  }
+    // Abrimos condicional: si ya existía un loopId previo, lo limpiamos para evitar duplicados o intervalos muertos
+    if (this.loopId) {
+      clearInterval(this.loopId);
+      this.loopId = null;
+    } // Cerramos condicional de limpieza previa de loopId
+
+    this.loopId = setInterval(() => {
+      this.tickRonda();
+    }, 1e3);
+  } // Cerramos el método iniciarRelojSala
   // Cerramos el método iniciarRelojSala
   // Abrimos el método que detiene el reloj cuando la sala queda vacía
   detenerRelojSala() {
@@ -152,19 +157,20 @@ var ZombieRoom = class extends DurableObject {
           p.alive = true;
           p.hp = HUMAN_HP;
         }
-        const avisoEspera = {
+        this.broadcast({
           type: "round_state",
           state: "WAITING",
           seconds: 0
-        };
-        this.broadcast(avisoEspera);
-      }
+        });
+      } // Cerramos condicional de cambio a WAITING
       return;
-    }
+    } // Cerramos condicional de pocos jugadores
+
+    // Abrimos condicional: si ya somos 2 o más y está en WAITING, disparamos el conteo regresivo de inmediato
     if (this.roundState === "WAITING") {
       this.iniciarCuentaRegresiva();
       return;
-    }
+    } // Cerramos condicional de inicio desde WAITING
     if (this.roundState === "COUNTDOWN") {
       this.roundTimer--;
       if (this.roundTimer > 0) {
