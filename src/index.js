@@ -22,7 +22,6 @@ var ZombieRoom = class extends DurableObject {
   static {
     __name(this, "ZombieRoom");
   }
-  // Abrimos el constructor de la sala
   constructor(ctx, env) {
     super(ctx, env);
     this.players = /* @__PURE__ */ new Map();
@@ -31,8 +30,8 @@ var ZombieRoom = class extends DurableObject {
     this.roundTimer = 0;
     this.loopId = null;
   }
-  // Cerramos el constructor de la sala
-  // Abrimos el método auxiliar que busca un jugador conectado por su ID numérico
+
+  // Busca un jugador conectado por su ID numérico
   buscarJugadorPorId(idBuscado) {
     for (const p of this.players.values()) {
       if (p.id === idBuscado) {
@@ -41,8 +40,8 @@ var ZombieRoom = class extends DurableObject {
     }
     return null;
   }
-  // Cerramos el método buscarJugadorPorId
-  // Abrimos el método que entrega Ammo Packs y XP a un jugador y verifica si subió de nivel
+
+  // Entrega Ammo Packs y XP a un jugador y verifica si subió de nivel
   otorgarRecompensa(socket, player, apGanados, motivo = "") {
     if (apGanados <= 0) {
       return;
@@ -81,8 +80,8 @@ var ZombieRoom = class extends DurableObject {
       console.log(`[LVL] Jugador ID ${player.id} subi\xF3 al Nivel ${player.level}!`);
     }
   }
-  // Cerramos el método otorgarRecompensa
-  // Abrimos el método que cierra el combo activo de un jugador y convierte el daño en Ammo Packs
+
+  // Cierra el combo activo de un jugador y convierte el daño en Ammo Packs
   cerrarComboJugador(socket, player) {
     if (player.comboDamage <= 0) {
       return;
@@ -110,8 +109,8 @@ var ZombieRoom = class extends DurableObject {
       this.otorgarRecompensa(socket, player, apGanados, `COMBO (${danioFinal} DMG)`);
     }
   }
-  // Cerramos el método cerrarComboJugador
-  // Abrimos el método que revisa cada segundo si algún jugador terminó su ventana de combo
+
+  // Revisa cada segundo si algún jugador terminó su ventana de combo
   revisarCombosVencidos() {
     const ahora = Date.now();
     for (const [socket, player] of this.players.entries()) {
@@ -120,22 +119,25 @@ var ZombieRoom = class extends DurableObject {
       }
     }
   }
-  // Cerramos el método revisarCombosVencidos
-  // Abrimos el método que enciende el reloj de rondas si estaba apagado
-  // Abrimos el método iniciarRelojSala: reinicia de forma limpia el intervalo de 1 segundo de la sala
+
+  // Reinicia de forma limpia el intervalo de 1 segundo de la sala.
+  // El try/catch evita que un error dentro de tickRonda pase desapercibido:
+  // ahora aparece en `npx wrangler tail` como [TICK ERROR].
   iniciarRelojSala() {
-    // Abrimos condicional: si ya existía un loopId previo, lo limpiamos para evitar duplicados o intervalos muertos
     if (this.loopId) {
       clearInterval(this.loopId);
       this.loopId = null;
-    } // Cerramos condicional de limpieza previa de loopId
-
+    }
     this.loopId = setInterval(() => {
-      this.tickRonda();
+      try {
+        this.tickRonda();
+      } catch (e) {
+        console.error("[TICK ERROR]", e && e.stack || e);
+      }
     }, 1e3);
-  } // Cerramos el método iniciarRelojSala
-  // Cerramos el método iniciarRelojSala
-  // Abrimos el método que detiene el reloj cuando la sala queda vacía
+  }
+
+  // Detiene el reloj cuando la sala queda vacía
   detenerRelojSala() {
     if (this.loopId) {
       clearInterval(this.loopId);
@@ -144,8 +146,8 @@ var ZombieRoom = class extends DurableObject {
     this.roundState = "WAITING";
     this.roundTimer = 0;
   }
-  // Cerramos el método detenerRelojSala
-  // Abrimos el método que avanza el estado de la ronda cada segundo
+
+  // Avanza el estado de la ronda cada segundo
   tickRonda() {
     this.revisarCombosVencidos();
     if (this.players.size < MIN_PLAYERS_TO_START) {
@@ -156,21 +158,22 @@ var ZombieRoom = class extends DurableObject {
           p.isZombie = false;
           p.alive = true;
           p.hp = HUMAN_HP;
+          p.crouch = false;
         }
         this.broadcast({
           type: "round_state",
           state: "WAITING",
           seconds: 0
         });
-      } // Cerramos condicional de cambio a WAITING
+      }
       return;
-    } // Cerramos condicional de pocos jugadores
+    }
 
-    // Abrimos condicional: si ya somos 2 o más y está en WAITING, disparamos el conteo regresivo de inmediato
+    // Si ya somos 2 o más y está en WAITING, disparamos el conteo regresivo de inmediato
     if (this.roundState === "WAITING") {
       this.iniciarCuentaRegresiva();
       return;
-    } // Cerramos condicional de inicio desde WAITING
+    }
     if (this.roundState === "COUNTDOWN") {
       this.roundTimer--;
       if (this.roundTimer > 0) {
@@ -209,14 +212,14 @@ var ZombieRoom = class extends DurableObject {
       }
     }
   }
-  // Cerramos el método tickRonda
-  // Abrimos el método que revive a todos como Humanos e inicia los 10s de preparación
+
+  // Revive a todos como Humanos e inicia los 10s de preparación
   iniciarCuentaRegresiva() {
     for (const p of this.players.values()) {
       p.isZombie = false;
       p.alive = true;
       p.hp = HUMAN_HP;
-      p.crouch = false;   // ✅ adentro del bucle
+      p.crouch = false; // FIX: antes estaba fuera del for y lanzaba ReferenceError
     }
     this.roundState = "COUNTDOWN";
     this.roundTimer = PREP_SECONDS;
@@ -230,8 +233,8 @@ var ZombieRoom = class extends DurableObject {
     this.broadcast(paqueteReset);
     console.log(`[ZP] Nueva ronda en preparaci\xF3n (${PREP_SECONDS}s). Jugadores: ${this.players.size}`);
   }
-  // Cerramos el método iniciarCuentaRegresiva
-  // Abrimos el método que elige al azar al Primer Zombie de la ronda
+
+  // Elige al azar al Primer Zombie de la ronda
   elegirPrimerZombie() {
     const lista = Array.from(this.players.values());
     if (lista.length === 0) {
@@ -256,8 +259,8 @@ var ZombieRoom = class extends DurableObject {
     this.broadcast(paqueteInfeccion);
     console.log(`[ZP] \xA1Primer Zombie elegido! Jugador ID ${primerZombie.id} (${FIRST_ZOMBIE_HP} HP)`);
   }
-  // Cerramos el método elegirPrimerZombie
-  // Abrimos el método que verifica si algún bando ya ganó contando solo jugadores vivos
+
+  // Verifica si algún bando ya ganó contando solo jugadores vivos
   verificarFinDeRonda() {
     let humanosVivos = 0;
     let zombiesVivos = 0;
@@ -277,8 +280,8 @@ var ZombieRoom = class extends DurableObject {
       this.finalizarRonda("HUMANS", "RONDA EMPATADA");
     }
   }
-  // Cerramos el método verificarFinDeRonda
-  // Abrimos el método que cierra la ronda y abre una pausa de 5s
+
+  // Cierra la ronda y abre una pausa de 5s
   finalizarRonda(ganador, motivo) {
     this.roundState = "ROUND_END";
     this.roundTimer = 5;
@@ -291,8 +294,8 @@ var ZombieRoom = class extends DurableObject {
     this.broadcast(paqueteFin);
     console.log(`[ZP] Fin de ronda. Ganador: ${ganador} (${motivo})`);
   }
-  // Cerramos el método finalizarRonda
-  // Abrimos el método fetch que recibe cada conexión WebSocket nueva
+
+  // Recibe cada conexión WebSocket nueva
   async fetch(request) {
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("Se esperaba una conexi\xF3n WebSocket", { status: 426 });
@@ -311,7 +314,7 @@ var ZombieRoom = class extends DurableObject {
       z: 24,
       yaw: 0,
       pitch: 0,
-      crouch: false, // Estado agachado sincronizado
+      crouch: false,
       isZombie: false,
       alive: true,
       hp: HUMAN_HP,
@@ -321,7 +324,7 @@ var ZombieRoom = class extends DurableObject {
       comboDamage: 0,
       comboHits: 0,
       comboEndTime: 0
-    }; // Cerramos el contenedor objeto player
+    };
     this.players.set(server, player);
     this.iniciarRelojSala();
     const snapshot = Array.from(this.players.values());
@@ -331,14 +334,12 @@ var ZombieRoom = class extends DurableObject {
       players: snapshot,
       roundState: this.roundState,
       seconds: this.roundTimer,
-      // Abrimos contenedor objeto stats iniciales
       stats: {
         level: player.level,
         xp: player.xp,
         xpNext: player.level * XP_PER_LEVEL_BASE,
         ammoPacks: player.ammoPacks
       }
-      // Cerramos contenedor objeto stats iniciales
     };
     server.send(JSON.stringify(paqueteWelcome));
     const paqueteJoin = {
@@ -358,7 +359,7 @@ var ZombieRoom = class extends DurableObject {
           server.send(JSON.stringify(respuestaPong));
           return;
         }
-        // Abrimos condicional: actualización de posición, mirada y agachado del jugador vivo
+        // Actualización de posición, mirada y agachado del jugador vivo
         if (msg.type === "move" && player.alive) {
           player.x = msg.x;
           player.y = msg.y;
@@ -366,8 +367,6 @@ var ZombieRoom = class extends DurableObject {
           player.yaw = msg.yaw;
           player.pitch = msg.pitch;
           player.crouch = Boolean(msg.crouch);
-
-          // Abrimos el contenedor objeto paqueteMove para reenviar al resto de la sala
           const paqueteMove = {
             type: "move",
             id: player.id,
@@ -376,12 +375,11 @@ var ZombieRoom = class extends DurableObject {
             z: player.z,
             yaw: player.yaw,
             pitch: player.pitch,
-            crouch: player.crouch // Compatibilidad hacia atrás: si no llega, queda false
-          }; // Cerramos el contenedor objeto paqueteMove
-
+            crouch: player.crouch
+          };
           this.broadcast(paqueteMove, server);
           return;
-        } // Cerramos condicional 'move'
+        }
         if (msg.type === "shoot_hit") {
           if (this.roundState !== "PLAYING" || player.isZombie || !player.alive) return;
           const victima = this.buscarJugadorPorId(msg.targetId);
@@ -427,21 +425,17 @@ var ZombieRoom = class extends DurableObject {
           }
           return;
         }
-        // Abrimos condicional: cuando un Zombie vivo lanza un zarpazo, lo reenviamos al resto para la animación y sonido
+        // Zarpazo de un Zombie vivo: lo reenviamos al resto para animación y sonido
         if (msg.type === "zombie_swing") {
-          // Abrimos condicional: validamos que sea Zombie y esté vivo
           if (player.isZombie && player.alive) {
-            // Abrimos el contenedor objeto paqueteSwing con el ID del atacante
             const paqueteSwing = {
               type: "zombie_swing",
               id: player.id
-            }; // Cerramos el contenedor objeto paqueteSwing
-
-            // Reenviamos a todos menos al propio Zombie que atacó
+            };
             this.broadcast(paqueteSwing, server);
-          } // Cerramos condicional de validación de Zombie vivo
+          }
           return;
-        } // Cerramos condicional 'zombie_swing'
+        }
         if (msg.type === "zombie_claw") {
           if (this.roundState !== "PLAYING" || !player.isZombie || !player.alive) return;
           const victima = this.buscarJugadorPorId(msg.targetId);
@@ -489,8 +483,8 @@ var ZombieRoom = class extends DurableObject {
     });
     return new Response(null, { status: 101, webSocket: client });
   }
-  // Cerramos el método fetch
-  // Abrimos el método broadcast para enviar un JSON a todos los clientes
+
+  // Envía un JSON a todos los clientes (menos excludeSocket)
   broadcast(data, excludeSocket = null) {
     const payload = JSON.stringify(data);
     for (const socket of this.players.keys()) {
@@ -501,10 +495,8 @@ var ZombieRoom = class extends DurableObject {
       }
     }
   }
-  // Cerramos el método broadcast
 };
 var index_default = {
-  // Abrimos la función fetch principal del Worker
   async fetch(request, env) {
     const url = new URL(request.url);
     const roomName = url.searchParams.get("room") || "principal";
@@ -512,7 +504,6 @@ var index_default = {
     const room = env.ZOMBIE_ROOM.get(id);
     return room.fetch(request);
   }
-  // Cerramos la función fetch principal del Worker
 };
 export {
   ZombieRoom,
