@@ -12,6 +12,7 @@ import {
   CLASE_ZOMBIE_DEFAULT_ID,
   esRolZombie,
   esRolHumano,
+  obtenerConfigModo,
   obtenerArmaServidor,
   obtenerClaseHumana,
   obtenerClaseZombie,
@@ -46,7 +47,7 @@ export class ZombieRoom extends DurableObject {
     return null;
   } // Cerramos el método buscarJugadorPorId
 
-  // Abrimos el método auxiliar que arma el snapshot público de un jugador (incluye role, stats e isZombie por compatibilidad)
+  // Abrimos el método auxiliar que arma el snapshot público de un jugador
   serializarJugador(player) {
     // Abrimos el contenedor objeto datosPublicos
     const datosPublicos = {
@@ -63,6 +64,7 @@ export class ZombieRoom extends DurableObject {
       hp: player.hp,
       maxHp: player.stats ? player.stats.maxHp : player.hp,
       armorHits: player.armorHits || 0,
+      respawnAt: player.respawnAt || 0,
       stats: player.stats,
       weapon: player.weapon,
       humanClass: player.humanClass,
@@ -79,10 +81,11 @@ export class ZombieRoom extends DurableObject {
     player.role = nuevoRol;
     player.alive = nuevoRol !== ROLES.SPECTATOR;
     player.crouch = false;
+    player.respawnAt = 0;
 
     const statsCalculadas = calcularStatsJugador(player, opciones);
     player.stats = statsCalculadas;
-    player.hp = statsCalculadas.maxHp;
+    player.hp = nuevoRol === ROLES.SPECTATOR ? 0 : statsCalculadas.maxHp;
     player.armorHits = statsCalculadas.maxArmorHits;
 
     // Abrimos condicional: actualizamos modelo y arma activa según el bando del nuevo rol
@@ -210,6 +213,43 @@ export class ZombieRoom extends DurableObject {
     } // Cerramos bucle de revisión de combos
   } // Cerramos el método revisarCombosVencidos
 
+  // Abrimos el método que procesa los respawns pendientes de Zombies cuando vence su contador de 5s
+  procesarRespawnsPendientes() {
+    // Abrimos condicional: solo revivimos zombies durante PLAYING
+    if (this.roundState !== "PLAYING") {
+      return;
+    } // Cerramos condicional de estado PLAYING
+
+    const modoCfg = obtenerConfigModo(this.roundMode);
+    if (!modoCfg.respawnZombies) {
+      return;
+    } // Cerramos condicional de modo sin respawn
+
+    const ahora = Date.now();
+    // Abrimos bucle sobre todos los jugadores buscando zombies muertos con respawnAt vencido
+    for (const p of this.players.values()) {
+      // Abrimos condicional: si está muerto, tiene respawn programado y ya se cumplió el tiempo
+      if (!p.alive && p.respawnAt > 0 && ahora >= p.respawnAt) {
+        this.aplicarRolJugador(p, ROLES.ZOMBIE, { isFirstZombie: false });
+
+        // Abrimos el contenedor objeto paqueteRespawn enviado a toda la sala
+        const paqueteRespawn = {
+          type: "player_respawn",
+          id: p.id,
+          role: p.role,
+          isZombie: true,
+          hp: p.hp,
+          stats: p.stats,
+          zombieClass: p.zombieClass,
+          zombieModel: p.zombieModel
+        }; // Cerramos el contenedor objeto paqueteRespawn
+
+        this.broadcast(paqueteRespawn);
+        console.log(`[RESPAWN] Zombie ID ${p.id} reapareció (${p.hp} HP)`);
+      } // Cerramos condicional de cumplimiento de respawnAt
+    } // Cerramos bucle de revisión de respawns
+  } // Cerramos el método procesarRespawnsPendientes
+
   // Abrimos el método que reinicia de forma limpia el intervalo de 1 segundo de la sala
   iniciarRelojSala() {
     // Abrimos condicional: limpiamos cualquier intervalo previo para evitar duplicados
@@ -245,10 +285,11 @@ export class ZombieRoom extends DurableObject {
   tickRonda() {
     this.revisarCombosVencidos();
 
-    // Abrimos condicional: si hay menos jugadores que el mínimo, volvemos a WAITING
+    // Abrimos condicional: si hay menos jugadores que el mínimo, volvemos a WAITING conservando nivel/XP/AP
     if (this.players.size < CONFIG_SALA.minPlayersToStart) {
       // Abrimos condicional: solo notificamos si la sala no estaba ya esperando
       if (this.roundState !== "WAITING") {
+        const estabaJugando = this.roundState === "PLAYING" || this.roundState === "COUNTDOWN";
         this.roundState = "WAITING";
         this.roundTimer = 0;
         // Abrimos bucle para restaurar a todos los presentes como Humanos vivos
@@ -261,9 +302,11 @@ export class ZombieRoom extends DurableObject {
           type: "round_state",
           state: "WAITING",
           mode: this.roundMode,
-          seconds: 0
+          seconds: 0,
+          reason: estabaJugando ? "RONDA CANCELADA: FALTAN JUGADORES" : ""
         }; // Cerramos el contenedor objeto paqueteEspera
         this.broadcast(paqueteEspera);
+        console.log("[ZP] Sala volvió a WAITING por falta de jugadores.");
       } // Cerramos condicional de transición a WAITING
       return;
     } // Cerramos condicional de cupo insuficiente
@@ -296,8 +339,9 @@ export class ZombieRoom extends DurableObject {
     // Abrimos condicional: fase de partida activa
     if (this.roundState === "PLAYING") {
       this.roundTimer--;
+      this.procesarRespawnsPendientes();
       this.verificarFinDeRonda();
-      // Abrimos condicional: si la ronda sigue activa tras verificar bajas, evaluamos el reloj
+      // Abrimos condicional: si la ronda sigue activa tras verificar bajas y respawns, evaluamos el reloj
       if (this.roundState === "PLAYING") {
         // Abrimos condicional: si se agotó el tiempo ganan los Humanos; si no, transmitimos el reloj
         if (this.roundTimer <= 0) {
@@ -386,36 +430,100 @@ export class ZombieRoom extends DurableObject {
     console.log(`[ZP] ¡Primer Zombie elegido! Jugador ID ${primerZombie.id} (${primerZombie.zombieClass} - ${primerZombie.hp} HP)`);
   } // Cerramos el método elegirPrimerZombie
 
-  // Abrimos el método que verifica si algún bando ya ganó contando solo jugadores vivos
-  verificarFinDeRonda() {
+  // Abrimos el método que verifica si algún bando ya ganó (contemplando desconexiones y respawns pendientes)
+  verificarFinDeRonda(opciones = {}) {
+    if (this.roundState !== "PLAYING") {
+      return;
+    } // Cerramos condicional de validación de estado PLAYING
+
     let humanosVivos = 0;
     let zombiesVivos = 0;
+    let zombiesEsperandoRespawn = 0;
+    const candidatosHumanos = [];
 
-    // Abrimos bucle sobre todos los jugadores para contar vivos por bando usando role
+    // Abrimos bucle sobre todos los jugadores para contar vivos por bando y respawns pendientes
     for (const p of this.players.values()) {
-      if (!p.alive) continue;
+      // Abrimos condicional: si está muerto pero esperando respawn de zombie, lo contabilizamos
+      if (!p.alive) {
+        if (p.respawnAt > 0) {
+          zombiesEsperandoRespawn++;
+        } // Cerramos condicional de respawn pendiente
+        continue;
+      } // Cerramos condicional de jugador muerto
+
       // Abrimos condicional de conteo por bando
       if (esRolZombie(p.role)) {
         zombiesVivos++;
       } else if (esRolHumano(p.role)) {
         humanosVivos++;
+        candidatosHumanos.push(p);
       } // Cerramos condicional de conteo por bando
     } // Cerramos bucle de conteo de vivos
 
-    // Abrimos condicional: evaluamos condiciones de victoria de Zombies, Humanos o empate
-    if (humanosVivos === 0 && zombiesVivos > 0) {
-      this.finalizarRonda("ZOMBIES", "¡LOS ZOMBIES INFECTARON A TODOS!");
-    } else if (zombiesVivos === 0 && humanosVivos > 0) {
+    // Caso 1: quedaron 0 humanos y 0 zombies vivos (sin nadie esperando respawn) -> empate real sin ganador
+    if (humanosVivos === 0 && zombiesVivos === 0 && zombiesEsperandoRespawn === 0) {
+      this.finalizarRonda("NONE", "RONDA EMPATADA");
+      return;
+    } // Cerramos condicional de empate real
+
+    // Caso 2: no quedan humanos vivos
+    if (humanosVivos === 0 && (zombiesVivos > 0 || zombiesEsperandoRespawn > 0)) {
+      // Si fue por desconexión del último humano, no regalamos victoria a los zombies
+      if (opciones.porDesconexion) {
+        this.finalizarRonda("NONE", "RONDA CANCELADA: SE FUE EL ÚLTIMO HUMANO");
+      } else {
+        this.finalizarRonda("ZOMBIES", "¡LOS ZOMBIES INFECTARON A TODOS!");
+      } // Cerramos condicional de causa de 0 humanos
+      return;
+    } // Cerramos condicional de 0 humanos vivos
+
+    // Caso 3: no quedan zombies vivos ni nadie esperando respawn
+    if (zombiesVivos === 0 && zombiesEsperandoRespawn === 0 && humanosVivos > 0) {
+      // Si se desconectó el único zombie vivo y quedan al menos 2 humanos, elegimos un reemplazo para no regalar la ronda
+      if (opciones.porDesconexion && candidatosHumanos.length >= 2) {
+        const modoCfg = obtenerConfigModo(this.roundMode);
+        const rolReemplazo = modoCfg.replacementZombieRole || ROLES.ZOMBIE;
+        const elegido = candidatosHumanos[Math.floor(Math.random() * candidatosHumanos.length)];
+
+        this.aplicarRolJugador(elegido, rolReemplazo, {
+          isFirstZombie: true,
+          humanCount: candidatosHumanos.length - 1
+        });
+
+        // Abrimos el contenedor objeto paqueteReemplazo
+        const paqueteReemplazo = {
+          type: "infect",
+          id: elegido.id,
+          attackerId: null,
+          role: elegido.role,
+          isZombie: true,
+          hp: elegido.hp,
+          stats: elegido.stats,
+          zombieClass: elegido.zombieClass,
+          zombieModel: elegido.zombieModel,
+          isFirstZombie: true,
+          isReplacement: true,
+          seconds: this.roundTimer
+        }; // Cerramos el contenedor objeto paqueteReemplazo
+
+        this.broadcast(paqueteReemplazo);
+        console.log(`[ZP] Se fue el único Zombie. Reemplazo elegido: ID ${elegido.id} (${rolReemplazo})`);
+        return;
+      } // Cerramos condicional de reemplazo tras desconexión del único zombie
+
       this.finalizarRonda("HUMANS", "¡LOS HUMANOS ELIMINARON LA PLAGA!");
-    } else if (humanosVivos === 0 && zombiesVivos === 0) {
-      this.finalizarRonda("HUMANS", "RONDA EMPATADA");
-    } // Cerramos condicional de condiciones de victoria
+    } // Cerramos condicional de 0 zombies vivos
   } // Cerramos el método verificarFinDeRonda
 
   // Abrimos el método que cierra la ronda y abre una pausa de 5s antes de la siguiente
   finalizarRonda(ganador, motivo) {
     this.roundState = "ROUND_END";
     this.roundTimer = CONFIG_SALA.roundEndPauseSeconds;
+
+    // Limpiamos respawns pendientes para que nadie reviva durante la pausa de fin de ronda
+    for (const p of this.players.values()) {
+      p.respawnAt = 0;
+    } // Cerramos bucle de limpieza de respawnAt
 
     // Abrimos el contenedor objeto paqueteFin
     const paqueteFin = {
@@ -450,7 +558,16 @@ export class ZombieRoom extends DurableObject {
     const claseZombieInicial = obtenerClaseZombie(CLASE_ZOMBIE_DEFAULT_ID);
     const loadoutInicial = crearLoadoutInicial();
 
-    // Abrimos el contenedor objeto player con su estado completo (role, stats, mejoras, loadout y progresión)
+    // Decidimos el rol inicial según el estado de la ronda y la configuración del modo activo
+    const modoActivo = obtenerConfigModo(this.roundMode);
+    let rolInicial = ROLES.HUMAN;
+    if (this.roundState === "PLAYING") {
+      rolInicial = modoActivo.lateJoinRole || ROLES.SPECTATOR;
+    } else if (this.roundState === "ROUND_END") {
+      rolInicial = ROLES.SPECTATOR;
+    } // Cerramos condicional de rol inicial según estado de ronda
+
+    // Abrimos el contenedor objeto player con su estado completo
     const player = {
       id: this.nextId++,
       x: 0,
@@ -459,10 +576,11 @@ export class ZombieRoom extends DurableObject {
       yaw: 0,
       pitch: 0,
       crouch: false,
-      role: ROLES.HUMAN,
-      alive: true,
+      role: rolInicial,
+      alive: rolInicial !== ROLES.SPECTATOR,
       hp: claseHumanaInicial.hp,
       armorHits: 0,
+      respawnAt: 0,
       stats: null,
       upgrades: {},
       loadout: loadoutInicial,
@@ -479,8 +597,8 @@ export class ZombieRoom extends DurableObject {
       comboEndTime: 0
     }; // Cerramos el contenedor objeto player
 
-    // Calculamos sus stats iniciales como Humano desde config.js
-    this.aplicarRolJugador(player, ROLES.HUMAN);
+    // Calculamos sus stats iniciales según el rol asignado (ej: spectator en PLAYING, human en WAITING/COUNTDOWN)
+    this.aplicarRolJugador(player, rolInicial, { isFirstZombie: false });
 
     this.players.set(server, player);
     this.iniciarRelojSala();
@@ -524,7 +642,7 @@ export class ZombieRoom extends DurableObject {
     }; // Cerramos el contenedor objeto paqueteJoin
 
     this.broadcast(paqueteJoin, server);
-    console.log(`[JOIN] Jugador ID ${player.id} conectado. Total en sala: ${this.players.size}/${CONFIG_SALA.maxPlayers}`);
+    console.log(`[JOIN] Jugador ID ${player.id} conectado (${player.role}). Total: ${this.players.size}/${CONFIG_SALA.maxPlayers}`);
 
     // Abrimos el listener de mensajes entrantes desde el cliente
     server.addEventListener("message", (event) => {
@@ -544,7 +662,7 @@ export class ZombieRoom extends DurableObject {
         } // Cerramos condicional 'ping'
 
         // Abrimos condicional 'move': actualización de posición, mirada y estado agachado del jugador vivo
-        if (msg.type === "move" && player.alive) {
+        if (msg.type === "move" && player.alive && player.role !== ROLES.SPECTATOR) {
           player.x = msg.x;
           player.y = msg.y;
           player.z = msg.z;
@@ -577,7 +695,7 @@ export class ZombieRoom extends DurableObject {
               const slotDestino = SLOTS_ARMAS_VALIDOS.includes(armaElegida.slot) ? armaElegida.slot : "primary";
               player.loadout[slotDestino] = armaElegida.id;
 
-              // Si está jugando con rol que usa armas y está vivo, la equipamos en mano
+              // Si está jugando como Humano vivo y pidió equiparla ya (por defecto true), la ponemos en mano
               const equiparAhora = msg.equipNow !== false;
               if (player.stats && player.stats.hasWeapon && player.alive && equiparAhora) {
                 player.weapon = armaElegida.id;
@@ -767,23 +885,33 @@ export class ZombieRoom extends DurableObject {
 
           server.send(JSON.stringify(paqueteCombo));
 
-          // Abrimos condicional: si la vida del objetivo llegó a 0, procesamos la eliminación
+          // Abrimos condicional: si la vida del objetivo llegó a 0, procesamos la eliminación y posible respawn
           if (victima.hp <= 0) {
             victima.alive = false;
 
-            // Abrimos el contenedor objeto paqueteMuerte
+            const modoCfg = obtenerConfigModo(this.roundMode);
+            const puedeRevivir = modoCfg.respawnZombies
+              && victima.role === ROLES.ZOMBIE
+              && this.roundTimer > CONFIG_SALA.respawnCutoffSeconds;
+
+            const demoraSeg = puedeRevivir ? (modoCfg.respawnDelaySeconds || 5) : 0;
+            victima.respawnAt = puedeRevivir ? (Date.now() + demoraSeg * 1000) : 0;
+
+            // Abrimos el contenedor objeto paqueteMuerte con indicador de si reaparece
             const paqueteMuerte = {
               type: "player_kill",
               id: victima.id,
               killerId: player.id,
               weapon: armaAtacante.id,
-              isHeadshot: esCabeza
+              isHeadshot: esCabeza,
+              willRespawn: puedeRevivir,
+              respawnIn: demoraSeg
             }; // Cerramos el contenedor objeto paqueteMuerte
 
             this.broadcast(paqueteMuerte);
             this.cerrarComboJugador(server, player);
             this.otorgarRecompensa(server, player, CONFIG_SALA.apKillBonus, "ZOMBIE ELIMINADO");
-            console.log(`[KILL] #${player.id} (${player.role}) eliminó a #${victima.id} (${victima.role}) con ${armaAtacante.id}`);
+            console.log(`[KILL] #${player.id} eliminó a #${victima.id}${puedeRevivir ? ` (respawn en ${demoraSeg}s)` : ""}`);
             this.verificarFinDeRonda();
           } // Cerramos condicional de muerte de objetivo
           return;
@@ -835,9 +963,12 @@ export class ZombieRoom extends DurableObject {
               return;
             } // Cerramos condicional de absorción por chaleco
 
-            const puedeInfectar = Boolean(player.stats && player.stats.canInfect) && victima.role === ROLES.HUMAN;
+            const modoCfg = obtenerConfigModo(this.roundMode);
+            const puedeInfectar = Boolean(modoCfg.allowInfection)
+              && Boolean(player.stats && player.stats.canInfect)
+              && victima.role === ROLES.HUMAN;
 
-            // Abrimos condicional: si puede infectar, contagiamos; si no (ej. Nemesis o contra Survivor), aplicamos daño letal
+            // Abrimos condicional: si puede infectar, contagiamos; si no (ej. Nemesis o Swarm), aplicamos daño letal
             if (puedeInfectar) {
               this.aplicarRolJugador(victima, ROLES.ZOMBIE, { isFirstZombie: false });
 
@@ -867,13 +998,16 @@ export class ZombieRoom extends DurableObject {
               // Abrimos condicional: si el golpe lo mató, emitimos player_kill; si sobrevivió, damage
               if (victima.hp <= 0) {
                 victima.alive = false;
+                victima.respawnAt = 0;
                 // Abrimos el contenedor objeto paqueteBajaGarra
                 const paqueteBajaGarra = {
                   type: "player_kill",
                   id: victima.id,
                   killerId: player.id,
                   weapon: "claw",
-                  isHeadshot: false
+                  isHeadshot: false,
+                  willRespawn: false,
+                  respawnIn: 0
                 }; // Cerramos el contenedor objeto paqueteBajaGarra
                 this.broadcast(paqueteBajaGarra);
                 this.otorgarRecompensa(server, player, CONFIG_SALA.apKillBonus, "HUMANO ELIMINADO");
@@ -903,7 +1037,7 @@ export class ZombieRoom extends DurableObject {
       } // Cerramos bloque try/catch de procesamiento de mensajes
     }); // Cerramos el listener 'message' del WebSocket
 
-    // Abrimos el listener 'close' que limpia al jugador al desconectarse
+    // Abrimos el listener 'close' que limpia al jugador al desconectarse y aplica reglas P0
     server.addEventListener("close", () => {
       this.players.delete(server);
 
@@ -916,11 +1050,11 @@ export class ZombieRoom extends DurableObject {
       this.broadcast(paqueteLeave);
       console.log(`[LEAVE] Jugador ID ${player.id} desconectado. Restantes: ${this.players.size}/${CONFIG_SALA.maxPlayers}`);
 
-      // Abrimos condicional: detenemos el reloj si quedó vacía o verificamos fin de ronda si estaba jugando
+      // Abrimos condicional: detenemos el reloj si quedó vacía o verificamos reglas P0 si estaba jugando
       if (this.players.size === 0) {
         this.detenerRelojSala();
       } else if (this.roundState === "PLAYING") {
-        this.verificarFinDeRonda();
+        this.verificarFinDeRonda({ porDesconexion: true });
       } // Cerramos condicional de limpieza post-desconexión
     }); // Cerramos el listener 'close' del WebSocket
 
