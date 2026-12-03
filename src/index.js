@@ -1,133 +1,24 @@
 // src/index.js — Servidor multijugador Zombie Plague (Cloudflare Workers + Durable Objects)
 import { DurableObject } from "cloudflare:workers";
-
-// === INICIO: Constantes globales de sala y progresión ===
-const MAX_PLAYERS = 32;
-const MIN_PLAYERS_TO_START = 2;
-const PREP_SECONDS = 10;
-const ROUND_SECONDS = 120;
-const ROUND_END_PAUSE_SECONDS = 5;
-const COMBO_WINDOW_MS = 3500;
-const DAMAGE_PER_AP = 200;
-const AP_KILL_BONUS = 3;
-const AP_INFECT_BONUS = 2;
-const XP_PER_LEVEL_BASE = 10;
-// === FIN: Constantes globales de sala y progresión ===
-
-// === INICIO: Catálogos escalables (Armas por Slot, Clases Humanas y Clases Zombies) ===
-
-// Abrimos el contenedor array con los slots válidos que puede llevar un Humano simultáneamente
-const SLOTS_ARMAS_VALIDOS = ["primary", "secondary", "melee", "grenade"];
-// Cerramos el contenedor array SLOTS_ARMAS_VALIDOS
-
-// Abrimos el contenedor objeto CATALOGO_ARMAS_SERVIDOR: cualquier Humano puede elegir entre todas las armas desbloqueadas
-const CATALOGO_ARMAS_SERVIDOR = {
-  // Abrimos el contenedor objeto del rifle inicial MK-7 Carbine (slot primario)
-  mk7_carbine: {
-    id: "mk7_carbine",
-    nombre: "MK-7 CARBINE",
-    slot: "primary",
-    familiaAnim: "carbine",
-    damage: 45,
-    headshotDamage: 95,
-    minLevel: 1
-  } // Cerramos el contenedor objeto mk7_carbine
-
-  // Para sumar más armas al catálogo, agregá entradas con su slot ("primary", "secondary", "melee", "grenade"):
-  // ak47:    { id: "ak47",    nombre: "AK-47",   slot: "primary",   familiaAnim: "ak47",      damage: 52,  headshotDamage: 115, minLevel: 2 },
-  // mp5:     { id: "mp5",     nombre: "MP5",     slot: "primary",   familiaAnim: "mp5",       damage: 32,  headshotDamage: 72,  minLevel: 1 },
-  // shotgun: { id: "shotgun", nombre: "M3",      slot: "primary",   familiaAnim: "shotgun",   damage: 95,  headshotDamage: 165, minLevel: 3 },
-  // awp:     { id: "awp",     nombre: "AWP",     slot: "primary",   familiaAnim: "rifle",     damage: 240, headshotDamage: 480, minLevel: 5 },
-  // m249:    { id: "m249",    nombre: "M249",    slot: "primary",   familiaAnim: "m249",      damage: 48,  headshotDamage: 100, minLevel: 4 },
-  // usp:     { id: "usp",     nombre: "USP",     slot: "secondary", familiaAnim: "onehanded", damage: 28,  headshotDamage: 65,  minLevel: 1 },
-  // deagle:  { id: "deagle",  nombre: "DEAGLE",  slot: "secondary", familiaAnim: "onehanded", damage: 60,  headshotDamage: 140, minLevel: 2 },
-  // knife:   { id: "knife",   nombre: "CUCHILLO",slot: "melee",     familiaAnim: "knife",     damage: 55,  headshotDamage: 110, minLevel: 1 }
-}; // Cerramos el contenedor objeto CATALOGO_ARMAS_SERVIDOR
-
-// Abrimos el contenedor objeto CLASES_HUMANOS_SERVIDOR: independiente de las armas (solo vida, modelo y nivel)
-const CLASES_HUMANOS_SERVIDOR = {
-  // Abrimos el contenedor objeto de la clase humana por defecto
-  humano_clasico: {
-    id: "humano_clasico",
-    nombre: "Soldado Clásico",
-    modelId: "Humano1out",
-    hp: 100,
-    minLevel: 1
-  } // Cerramos el contenedor objeto humano_clasico
-
-  // Ejemplo para futuras clases humanas:
-  // humano_blindado: { id: "humano_blindado", nombre: "Blindado", modelId: "Humano2out", hp: 140, minLevel: 3 }
-}; // Cerramos el contenedor objeto CLASES_HUMANOS_SERVIDOR
-
-// Abrimos el contenedor objeto CLASES_ZOMBIES_SERVIDOR: define vida, rango de garra, modelo 3D y nivel por clase zombie
-const CLASES_ZOMBIES_SERVIDOR = {
-  // Abrimos el contenedor objeto de la clase zombie por defecto
-  zombie_clasico: {
-    id: "zombie_clasico",
-    nombre: "Zombie Clásico",
-    modelId: "zombie_sourceout",
-    firstZombieHp: 2000,
-    infectedHp: 1000,
-    clawRange: 3.5,
-    minLevel: 1
-  } // Cerramos el contenedor objeto zombie_clasico
-
-  // Ejemplo para futuras clases zombies:
-  // zombie_rapido: { id: "zombie_rapido", nombre: "Zombie Rápido", modelId: "zombie_fast", firstZombieHp: 1500, infectedHp: 750, clawRange: 3.4, minLevel: 2 },
-  // zombie_tanque: { id: "zombie_tanque", nombre: "Zombie Tanque", modelId: "zombie_tank", firstZombieHp: 3200, infectedHp: 1800, clawRange: 3.7, minLevel: 4 }
-}; // Cerramos el contenedor objeto CLASES_ZOMBIES_SERVIDOR
-
-// Identificadores por defecto usados como respaldo seguro al ingresar por primera vez
-const ARMA_DEFAULT_ID = "mk7_carbine";
-const CLASE_HUMANO_DEFAULT_ID = "humano_clasico";
-const CLASE_ZOMBIE_DEFAULT_ID = "zombie_clasico";
-
-// Abrimos la función auxiliar que devuelve la configuración de un arma válida del catálogo
-function obtenerArmaServidor(armaId) {
-  return CATALOGO_ARMAS_SERVIDOR[armaId] || CATALOGO_ARMAS_SERVIDOR[ARMA_DEFAULT_ID];
-} // Cerramos la función auxiliar obtenerArmaServidor
-
-// Abrimos la función auxiliar que devuelve la configuración de una clase humana válida del catálogo
-function obtenerClaseHumana(claseId) {
-  return CLASES_HUMANOS_SERVIDOR[claseId] || CLASES_HUMANOS_SERVIDOR[CLASE_HUMANO_DEFAULT_ID];
-} // Cerramos la función auxiliar obtenerClaseHumana
-
-// Abrimos la función auxiliar que devuelve la configuración de una clase zombie válida del catálogo
-function obtenerClaseZombie(claseId) {
-  return CLASES_ZOMBIES_SERVIDOR[claseId] || CLASES_ZOMBIES_SERVIDOR[CLASE_ZOMBIE_DEFAULT_ID];
-} // Cerramos la función auxiliar obtenerClaseZombie
-
-// Abrimos la función auxiliar que crea el equipamiento inicial por slots para un jugador nuevo
-function crearLoadoutInicial() {
-  // Abrimos el contenedor objeto loadout con un espacio por cada slot disponible
-  const loadout = {
-    primary: ARMA_DEFAULT_ID,
-    secondary: null,
-    melee: null,
-    grenade: null
-  }; // Cerramos el contenedor objeto loadout
-  return loadout;
-} // Cerramos la función auxiliar crearLoadoutInicial
-
-// Abrimos la función auxiliar que elige qué arma queda en mano al revivir (priorizando primaria -> secundaria -> melee)
-function obtenerArmaActivaDeLoadout(loadout) {
-  // Abrimos condicional: si el loadout no existe, devolvemos el arma por defecto
-  if (!loadout) {
-    return ARMA_DEFAULT_ID;
-  } // Cerramos condicional de loadout inexistente
-
-  // Abrimos bucle sobre los slots en orden de prioridad para devolver la primera arma válida equipada
-  for (const slot of SLOTS_ARMAS_VALIDOS) {
-    const armaId = loadout[slot];
-    if (armaId && CATALOGO_ARMAS_SERVIDOR[armaId]) {
-      return armaId;
-    } // Cerramos condicional de arma válida en slot
-  } // Cerramos bucle de prioridad de slots
-
-  return ARMA_DEFAULT_ID;
-} // Cerramos la función auxiliar obtenerArmaActivaDeLoadout
-
-// === FIN: Catálogos escalables ===
+import {
+  CONFIG_SALA,
+  ROLES,
+  CONFIG_MODOS,
+  SLOTS_ARMAS_VALIDOS,
+  CATALOGO_ARMAS_SERVIDOR,
+  CLASES_HUMANOS_SERVIDOR,
+  CLASES_ZOMBIES_SERVIDOR,
+  CLASE_HUMANO_DEFAULT_ID,
+  CLASE_ZOMBIE_DEFAULT_ID,
+  esRolZombie,
+  esRolHumano,
+  obtenerArmaServidor,
+  obtenerClaseHumana,
+  obtenerClaseZombie,
+  crearLoadoutInicial,
+  obtenerArmaActivaDeLoadout,
+  calcularStatsJugador
+} from "./config.js";
 
 // Abrimos la clase DurableObject ZombieRoom que gestiona una sala completa de Zombie Plague
 export class ZombieRoom extends DurableObject {
@@ -138,6 +29,7 @@ export class ZombieRoom extends DurableObject {
     this.players = new Map();
     this.nextId = 1;
     this.roundState = "WAITING";
+    this.roundMode = CONFIG_MODOS.infection.id;
     this.roundTimer = 0;
     this.loopId = null;
   } // Cerramos el constructor de la sala
@@ -154,23 +46,64 @@ export class ZombieRoom extends DurableObject {
     return null;
   } // Cerramos el método buscarJugadorPorId
 
+  // Abrimos el método auxiliar que arma el snapshot público de un jugador (incluye role, stats e isZombie por compatibilidad)
+  serializarJugador(player) {
+    // Abrimos el contenedor objeto datosPublicos
+    const datosPublicos = {
+      id: player.id,
+      x: player.x,
+      y: player.y,
+      z: player.z,
+      yaw: player.yaw,
+      pitch: player.pitch,
+      crouch: player.crouch,
+      role: player.role,
+      isZombie: esRolZombie(player.role),
+      alive: player.alive,
+      hp: player.hp,
+      maxHp: player.stats ? player.stats.maxHp : player.hp,
+      armorHits: player.armorHits || 0,
+      stats: player.stats,
+      weapon: player.weapon,
+      humanClass: player.humanClass,
+      humanModel: player.humanModel,
+      zombieClass: player.zombieClass,
+      zombieModel: player.zombieModel,
+      level: player.level
+    }; // Cerramos el contenedor objeto datosPublicos
+    return datosPublicos;
+  } // Cerramos el método serializarJugador
+
+  // Abrimos el método auxiliar que asigna un rol al jugador y recalcula sus stats desde config.js
+  aplicarRolJugador(player, nuevoRol, opciones = {}) {
+    player.role = nuevoRol;
+    player.alive = nuevoRol !== ROLES.SPECTATOR;
+    player.crouch = false;
+
+    const statsCalculadas = calcularStatsJugador(player, opciones);
+    player.stats = statsCalculadas;
+    player.hp = statsCalculadas.maxHp;
+    player.armorHits = statsCalculadas.maxArmorHits;
+
+    // Abrimos condicional: actualizamos modelo y arma activa según el bando del nuevo rol
+    if (esRolHumano(nuevoRol)) {
+      const claseH = obtenerClaseHumana(player.humanClass);
+      player.humanClass = claseH.id;
+      player.humanModel = claseH.modelId;
+      if (!player.loadout) {
+        player.loadout = crearLoadoutInicial();
+      } // Cerramos condicional de inicialización de loadout
+      player.weapon = obtenerArmaActivaDeLoadout(player.loadout);
+    } else if (esRolZombie(nuevoRol)) {
+      const claseZ = obtenerClaseZombie(player.zombieClass);
+      player.zombieClass = claseZ.id;
+      player.zombieModel = claseZ.modelId;
+    } // Cerramos condicional de ajuste de modelo y arma por bando
+  } // Cerramos el método aplicarRolJugador
+
   // Abrimos el método auxiliar que revive a un jugador como Humano respetando su clase y su loadout elegido
   restaurarJugadorComoHumano(player) {
-    const claseH = obtenerClaseHumana(player.humanClass);
-
-    // Abrimos condicional: si por algún motivo no tenía loadout, inicializamos el por defecto
-    if (!player.loadout) {
-      player.loadout = crearLoadoutInicial();
-    } // Cerramos condicional de inicialización de loadout
-
-    player.isZombie = false;
-    player.alive = true;
-    player.crouch = false;
-    player.hp = claseH.hp;
-    player.humanClass = claseH.id;
-    player.humanModel = claseH.modelId;
-    // Mantenemos el arma del loadout elegido por el jugador en vez de forzar una sola arma fija
-    player.weapon = obtenerArmaActivaDeLoadout(player.loadout);
+    this.aplicarRolJugador(player, ROLES.HUMAN);
   } // Cerramos el método restaurarJugadorComoHumano
 
   // Abrimos el método que entrega Ammo Packs y XP a un jugador y verifica si subió de nivel
@@ -183,14 +116,14 @@ export class ZombieRoom extends DurableObject {
     player.ammoPacks += apGanados;
     player.xp += apGanados;
     let subioDeNivel = false;
-    let xpNecesaria = player.level * XP_PER_LEVEL_BASE;
+    let xpNecesaria = player.level * CONFIG_SALA.xpPerLevelBase;
 
     // Abrimos bucle while: subimos tantos niveles como alcance la XP acumulada
     while (player.xp >= xpNecesaria) {
       player.xp -= xpNecesaria;
       player.level++;
       subioDeNivel = true;
-      xpNecesaria = player.level * XP_PER_LEVEL_BASE;
+      xpNecesaria = player.level * CONFIG_SALA.xpPerLevelBase;
     } // Cerramos bucle while de subida de nivel
 
     // Abrimos el contenedor objeto paqueteStats para actualizar el HUD del jugador
@@ -232,7 +165,7 @@ export class ZombieRoom extends DurableObject {
       return;
     } // Cerramos condicional de combo vacío
 
-    let apGanados = Math.floor(player.comboDamage / DAMAGE_PER_AP);
+    let apGanados = Math.floor(player.comboDamage / CONFIG_SALA.damagePerAp);
     // Abrimos condicional: bonus extra al superar los 1000 puntos de daño en un solo combo
     if (player.comboDamage >= 1000) {
       apGanados += 2;
@@ -313,7 +246,7 @@ export class ZombieRoom extends DurableObject {
     this.revisarCombosVencidos();
 
     // Abrimos condicional: si hay menos jugadores que el mínimo, volvemos a WAITING
-    if (this.players.size < MIN_PLAYERS_TO_START) {
+    if (this.players.size < CONFIG_SALA.minPlayersToStart) {
       // Abrimos condicional: solo notificamos si la sala no estaba ya esperando
       if (this.roundState !== "WAITING") {
         this.roundState = "WAITING";
@@ -327,6 +260,7 @@ export class ZombieRoom extends DurableObject {
         const paqueteEspera = {
           type: "round_state",
           state: "WAITING",
+          mode: this.roundMode,
           seconds: 0
         }; // Cerramos el contenedor objeto paqueteEspera
         this.broadcast(paqueteEspera);
@@ -349,6 +283,7 @@ export class ZombieRoom extends DurableObject {
         const paqueteTiempo = {
           type: "round_state",
           state: "COUNTDOWN",
+          mode: this.roundMode,
           seconds: this.roundTimer
         }; // Cerramos el contenedor objeto paqueteTiempo
         this.broadcast(paqueteTiempo);
@@ -372,6 +307,7 @@ export class ZombieRoom extends DurableObject {
           const paqueteJuego = {
             type: "round_state",
             state: "PLAYING",
+            mode: this.roundMode,
             seconds: this.roundTimer
           }; // Cerramos el contenedor objeto paqueteJuego
           this.broadcast(paqueteJuego);
@@ -392,28 +328,30 @@ export class ZombieRoom extends DurableObject {
 
   // Abrimos el método que revive a todos como Humanos e inicia los 10s de preparación
   iniciarCuentaRegresiva() {
-    // Abrimos bucle sobre todos los jugadores para restaurar su clase humana, vida y loadout elegido
+    // Abrimos bucle sobre todos los jugadores para restaurar su rol humano, stats y loadout elegido
     for (const p of this.players.values()) {
       this.restaurarJugadorComoHumano(p);
     } // Cerramos bucle de reinicio de jugadores
 
     this.roundState = "COUNTDOWN";
-    this.roundTimer = PREP_SECONDS;
-    const listaJugadores = Array.from(this.players.values());
+    this.roundMode = CONFIG_MODOS.infection.id;
+    this.roundTimer = CONFIG_SALA.prepSeconds;
+    const listaJugadores = Array.from(this.players.values()).map((p) => this.serializarJugador(p));
 
     // Abrimos el contenedor objeto paqueteReset enviado a toda la sala
     const paqueteReset = {
       type: "round_reset",
       state: "COUNTDOWN",
+      mode: this.roundMode,
       seconds: this.roundTimer,
       players: listaJugadores
     }; // Cerramos el contenedor objeto paqueteReset
 
     this.broadcast(paqueteReset);
-    console.log(`[ZP] Nueva ronda en preparación (${PREP_SECONDS}s). Jugadores: ${this.players.size}`);
+    console.log(`[ZP] Nueva ronda en preparación (${CONFIG_SALA.prepSeconds}s). Jugadores: ${this.players.size}`);
   } // Cerramos el método iniciarCuentaRegresiva
 
-  // Abrimos el método que elige al azar al Primer Zombie de la ronda aplicando su clase zombie
+  // Abrimos el método que elige al azar al Primer Zombie de la ronda aplicando su rol y stats
   elegirPrimerZombie() {
     const lista = Array.from(this.players.values());
     // Abrimos condicional: si no quedaron jugadores, volvemos a WAITING
@@ -424,23 +362,20 @@ export class ZombieRoom extends DurableObject {
 
     const indiceAzar = Math.floor(Math.random() * lista.length);
     const primerZombie = lista[indiceAzar];
-    const claseZ = obtenerClaseZombie(primerZombie.zombieClass);
-
-    primerZombie.isZombie = true;
-    primerZombie.alive = true;
-    primerZombie.hp = claseZ.firstZombieHp;
-    primerZombie.zombieClass = claseZ.id;
-    primerZombie.zombieModel = claseZ.modelId;
+    this.aplicarRolJugador(primerZombie, ROLES.ZOMBIE, { isFirstZombie: true });
 
     this.roundState = "PLAYING";
-    this.roundTimer = ROUND_SECONDS;
+    this.roundTimer = CONFIG_SALA.roundSeconds;
 
-    // Abrimos el contenedor objeto paqueteInfeccion con vida y metadatos de clase/modelo del Primer Zombie
+    // Abrimos el contenedor objeto paqueteInfeccion con rol, stats, vida y clase del Primer Zombie
     const paqueteInfeccion = {
       type: "infect",
       id: primerZombie.id,
       attackerId: null,
+      role: primerZombie.role,
+      isZombie: true,
       hp: primerZombie.hp,
+      stats: primerZombie.stats,
       zombieClass: primerZombie.zombieClass,
       zombieModel: primerZombie.zombieModel,
       isFirstZombie: true,
@@ -448,7 +383,7 @@ export class ZombieRoom extends DurableObject {
     }; // Cerramos el contenedor objeto paqueteInfeccion
 
     this.broadcast(paqueteInfeccion);
-    console.log(`[ZP] ¡Primer Zombie elegido! Jugador ID ${primerZombie.id} (${claseZ.nombre} - ${primerZombie.hp} HP)`);
+    console.log(`[ZP] ¡Primer Zombie elegido! Jugador ID ${primerZombie.id} (${primerZombie.zombieClass} - ${primerZombie.hp} HP)`);
   } // Cerramos el método elegirPrimerZombie
 
   // Abrimos el método que verifica si algún bando ya ganó contando solo jugadores vivos
@@ -456,13 +391,13 @@ export class ZombieRoom extends DurableObject {
     let humanosVivos = 0;
     let zombiesVivos = 0;
 
-    // Abrimos bucle sobre todos los jugadores para contar vivos por equipo
+    // Abrimos bucle sobre todos los jugadores para contar vivos por bando usando role
     for (const p of this.players.values()) {
       if (!p.alive) continue;
       // Abrimos condicional de conteo por bando
-      if (p.isZombie) {
+      if (esRolZombie(p.role)) {
         zombiesVivos++;
-      } else {
+      } else if (esRolHumano(p.role)) {
         humanosVivos++;
       } // Cerramos condicional de conteo por bando
     } // Cerramos bucle de conteo de vivos
@@ -480,7 +415,7 @@ export class ZombieRoom extends DurableObject {
   // Abrimos el método que cierra la ronda y abre una pausa de 5s antes de la siguiente
   finalizarRonda(ganador, motivo) {
     this.roundState = "ROUND_END";
-    this.roundTimer = ROUND_END_PAUSE_SECONDS;
+    this.roundTimer = CONFIG_SALA.roundEndPauseSeconds;
 
     // Abrimos el contenedor objeto paqueteFin
     const paqueteFin = {
@@ -502,8 +437,8 @@ export class ZombieRoom extends DurableObject {
     } // Cerramos condicional de verificación WebSocket
 
     // Abrimos condicional: rechazamos nuevas conexiones si la sala alcanzó el tope de 32 jugadores
-    if (this.players.size >= MAX_PLAYERS) {
-      return new Response(`Sala llena (${MAX_PLAYERS}/${MAX_PLAYERS})`, { status: 503 });
+    if (this.players.size >= CONFIG_SALA.maxPlayers) {
+      return new Response(`Sala llena (${CONFIG_SALA.maxPlayers}/${CONFIG_SALA.maxPlayers})`, { status: 503 });
     } // Cerramos condicional de cupo máximo
 
     const pair = new WebSocketPair();
@@ -515,7 +450,7 @@ export class ZombieRoom extends DurableObject {
     const claseZombieInicial = obtenerClaseZombie(CLASE_ZOMBIE_DEFAULT_ID);
     const loadoutInicial = crearLoadoutInicial();
 
-    // Abrimos el contenedor objeto player con su estado completo (posición, loadout multi-arma, clases y progresión)
+    // Abrimos el contenedor objeto player con su estado completo (role, stats, mejoras, loadout y progresión)
     const player = {
       id: this.nextId++,
       x: 0,
@@ -524,15 +459,18 @@ export class ZombieRoom extends DurableObject {
       yaw: 0,
       pitch: 0,
       crouch: false,
+      role: ROLES.HUMAN,
+      alive: true,
+      hp: claseHumanaInicial.hp,
+      armorHits: 0,
+      stats: null,
+      upgrades: {},
       loadout: loadoutInicial,
       weapon: obtenerArmaActivaDeLoadout(loadoutInicial),
       humanClass: claseHumanaInicial.id,
       humanModel: claseHumanaInicial.modelId,
       zombieClass: claseZombieInicial.id,
       zombieModel: claseZombieInicial.modelId,
-      isZombie: false,
-      alive: true,
-      hp: claseHumanaInicial.hp,
       level: 1,
       xp: 0,
       ammoPacks: 0,
@@ -541,28 +479,35 @@ export class ZombieRoom extends DurableObject {
       comboEndTime: 0
     }; // Cerramos el contenedor objeto player
 
+    // Calculamos sus stats iniciales como Humano desde config.js
+    this.aplicarRolJugador(player, ROLES.HUMAN);
+
     this.players.set(server, player);
     this.iniciarRelojSala();
 
-    const snapshot = Array.from(this.players.values());
+    const snapshot = Array.from(this.players.values()).map((p) => this.serializarJugador(p));
 
-    // Abrimos el contenedor objeto paqueteWelcome con el estado de sala, stats, loadout y catálogos disponibles
+    // Abrimos el contenedor objeto paqueteWelcome con el estado de sala, rol, stats, progresión, loadout y catálogos
     const paqueteWelcome = {
       type: "welcome",
       id: player.id,
+      role: player.role,
+      playerStats: player.stats,
+      armorHits: player.armorHits,
       players: snapshot,
       roundState: this.roundState,
+      roundMode: this.roundMode,
       seconds: this.roundTimer,
       loadout: player.loadout,
       weapon: player.weapon,
-      // Abrimos contenedor objeto stats iniciales del jugador
+      // Abrimos contenedor objeto stats de progresión (mantenido con esta clave por compatibilidad con el HUD actual)
       stats: {
         level: player.level,
         xp: player.xp,
-        xpNext: player.level * XP_PER_LEVEL_BASE,
+        xpNext: player.level * CONFIG_SALA.xpPerLevelBase,
         ammoPacks: player.ammoPacks
-      }, // Cerramos contenedor objeto stats iniciales
-      // Abrimos contenedor objeto catalogs para que el cliente arme menús de armas y clases desde el servidor
+      }, // Cerramos contenedor objeto stats de progresión
+      // Abrimos contenedor objeto catalogs para armar menús de armas y clases desde el servidor
       catalogs: {
         weapons: Object.values(CATALOGO_ARMAS_SERVIDOR),
         humanClasses: Object.values(CLASES_HUMANOS_SERVIDOR),
@@ -575,11 +520,11 @@ export class ZombieRoom extends DurableObject {
     // Abrimos el contenedor objeto paqueteJoin para anunciar el ingreso al resto
     const paqueteJoin = {
       type: "join",
-      player
+      player: this.serializarJugador(player)
     }; // Cerramos el contenedor objeto paqueteJoin
 
     this.broadcast(paqueteJoin, server);
-    console.log(`[JOIN] Jugador ID ${player.id} conectado. Total en sala: ${this.players.size}/${MAX_PLAYERS}`);
+    console.log(`[JOIN] Jugador ID ${player.id} conectado. Total en sala: ${this.players.size}/${CONFIG_SALA.maxPlayers}`);
 
     // Abrimos el listener de mensajes entrantes desde el cliente
     server.addEventListener("message", (event) => {
@@ -632,9 +577,9 @@ export class ZombieRoom extends DurableObject {
               const slotDestino = SLOTS_ARMAS_VALIDOS.includes(armaElegida.slot) ? armaElegida.slot : "primary";
               player.loadout[slotDestino] = armaElegida.id;
 
-              // Si está jugando como Humano vivo y pidió equiparla ya (por defecto true), la ponemos en mano
+              // Si está jugando con rol que usa armas y está vivo, la equipamos en mano
               const equiparAhora = msg.equipNow !== false;
-              if (!player.isZombie && player.alive && equiparAhora) {
+              if (player.stats && player.stats.hasWeapon && player.alive && equiparAhora) {
                 player.weapon = armaElegida.id;
 
                 // Abrimos el contenedor objeto paqueteCambioArma para avisar a toda la sala
@@ -652,7 +597,8 @@ export class ZombieRoom extends DurableObject {
               const paqueteLoadout = {
                 type: "loadout_update",
                 loadout: player.loadout,
-                weapon: player.weapon
+                weapon: player.weapon,
+                playerStats: player.stats
               }; // Cerramos el contenedor objeto paqueteLoadout
 
               server.send(JSON.stringify(paqueteLoadout));
@@ -661,20 +607,19 @@ export class ZombieRoom extends DurableObject {
           return;
         } // Cerramos condicional 'select_weapon'
 
-        // Abrimos condicional 'weapon_switch': cambia el arma en mano por slot (1/2/3/4) o directamente por ID del catálogo
+        // Abrimos condicional 'weapon_switch': cambia el arma en mano por slot (1/2/3/4) o directamente por ID
         if (msg.type === "weapon_switch") {
-          // Abrimos condicional: solo Humanos vivos pueden cambiar el arma que llevan en mano
-          if (!player.isZombie && player.alive) {
+          // Abrimos condicional: solo roles con arma y vivos pueden cambiar el arma que llevan en mano
+          if (player.stats && player.stats.hasWeapon && player.alive) {
             let armaObjetivo = null;
 
-            // Abrimos condicional: si el cliente mandó un slot ("primary", "secondary", "melee", "grenade")
+            // Abrimos condicional: selección por slot o por ID de arma
             if (typeof msg.slot === "string" && SLOTS_ARMAS_VALIDOS.includes(msg.slot)) {
               const idEnSlot = player.loadout[msg.slot];
               if (idEnSlot) {
                 armaObjetivo = CATALOGO_ARMAS_SERVIDOR[idEnSlot] || null;
               } // Cerramos condicional de slot ocupado
             } else if (typeof msg.weapon === "string") {
-              // Si mandó un ID de arma directo, validamos catálogo y nivel y la guardamos en su slot
               const candidata = CATALOGO_ARMAS_SERVIDOR[msg.weapon];
               if (candidata && player.level >= candidata.minLevel) {
                 const slotCandidata = SLOTS_ARMAS_VALIDOS.includes(candidata.slot) ? candidata.slot : "primary";
@@ -697,13 +642,13 @@ export class ZombieRoom extends DurableObject {
 
               this.broadcast(paqueteCambioArma);
             } // Cerramos condicional de emisión de weapon_switch
-          } // Cerramos condicional de validación de Humano vivo
+          } // Cerramos condicional de validación de rol con arma y vivo
           return;
         } // Cerramos condicional 'weapon_switch'
 
         // Abrimos condicional 'select_class': guarda la clase de Humano o Zombie elegida para el jugador
         if (msg.type === "select_class") {
-          // Abrimos condicional: elección de clase humana
+          // Abrimos condicional: elección de clase humana o zombie
           if (msg.team === "human" && typeof msg.classId === "string") {
             const claseH = CLASES_HUMANOS_SERVIDOR[msg.classId];
             // Abrimos condicional: verificamos existencia y nivel requerido
@@ -744,10 +689,10 @@ export class ZombieRoom extends DurableObject {
           return;
         } // Cerramos condicional 'select_class'
 
-        // Abrimos condicional 'weapon_fire': reenvía la animación de disparo de un Humano vivo al resto
+        // Abrimos condicional 'weapon_fire': reenvía la animación de disparo de un rol con arma vivo al resto
         if (msg.type === "weapon_fire") {
-          // Abrimos condicional: validamos que sea Humano y esté vivo
-          if (!player.isZombie && player.alive) {
+          // Abrimos condicional: validamos que tenga arma y esté vivo
+          if (player.stats && player.stats.hasWeapon && player.alive) {
             const armaUsada = obtenerArmaServidor(player.weapon || msg.weapon);
             // Abrimos el contenedor objeto paqueteDisparoVisual
             const paqueteDisparoVisual = {
@@ -757,14 +702,14 @@ export class ZombieRoom extends DurableObject {
             }; // Cerramos el contenedor objeto paqueteDisparoVisual
 
             this.broadcast(paqueteDisparoVisual, server);
-          } // Cerramos condicional de validación de Humano vivo
+          } // Cerramos condicional de validación de rol con arma
           return;
         } // Cerramos condicional 'weapon_fire'
 
-        // Abrimos condicional 'weapon_reload': reenvía la animación de recarga de un Humano vivo al resto
+        // Abrimos condicional 'weapon_reload': reenvía la animación de recarga de un rol con arma vivo al resto
         if (msg.type === "weapon_reload") {
-          // Abrimos condicional: validamos que sea Humano y esté vivo
-          if (!player.isZombie && player.alive) {
+          // Abrimos condicional: validamos que tenga arma y esté vivo
+          if (player.stats && player.stats.hasWeapon && player.alive) {
             const armaUsada = obtenerArmaServidor(player.weapon || msg.weapon);
             // Abrimos el contenedor objeto paqueteRecargaVisual
             const paqueteRecargaVisual = {
@@ -774,20 +719,22 @@ export class ZombieRoom extends DurableObject {
             }; // Cerramos el contenedor objeto paqueteRecargaVisual
 
             this.broadcast(paqueteRecargaVisual, server);
-          } // Cerramos condicional de validación de Humano vivo
+          } // Cerramos condicional de validación de rol con arma
           return;
         } // Cerramos condicional 'weapon_reload'
 
-        // Abrimos condicional 'shoot_hit': valida impacto de bala de un Humano contra un Zombie
+        // Abrimos condicional 'shoot_hit': valida impacto de bala de un bando Humano contra un bando Zombie
         if (msg.type === "shoot_hit") {
-          if (this.roundState !== "PLAYING" || player.isZombie || !player.alive) return;
+          if (this.roundState !== "PLAYING" || !esRolHumano(player.role) || !player.alive) return;
           const victima = this.buscarJugadorPorId(msg.targetId);
-          if (!victima || !victima.alive || !victima.isZombie) return;
+          if (!victima || !victima.alive || !esRolZombie(victima.role)) return;
 
-          // Calculamos el daño desde el catálogo usando el arma equipada actualmente en mano por el atacante
+          // Calculamos el daño aplicando el multiplicador de daño del rol/mejoras del atacante
           const armaAtacante = obtenerArmaServidor(player.weapon);
           const esCabeza = !!msg.isHeadshot;
-          const danio = esCabeza ? armaAtacante.headshotDamage : armaAtacante.damage;
+          const multDanio = (player.stats && player.stats.damageMult) ? player.stats.damageMult : 1.0;
+          const danioBase = esCabeza ? armaAtacante.headshotDamage : armaAtacante.damage;
+          const danio = Math.round(danioBase * multDanio);
           victima.hp = Math.max(0, victima.hp - danio);
 
           // Abrimos el contenedor objeto paqueteDanio
@@ -808,19 +755,19 @@ export class ZombieRoom extends DurableObject {
 
           player.comboDamage += danio;
           player.comboHits++;
-          player.comboEndTime = Date.now() + COMBO_WINDOW_MS;
+          player.comboEndTime = Date.now() + CONFIG_SALA.comboWindowMs;
 
           // Abrimos el contenedor objeto paqueteCombo enviado solo al atacante
           const paqueteCombo = {
             type: "combo_update",
             damage: player.comboDamage,
             hits: player.comboHits,
-            apEstimados: Math.floor(player.comboDamage / DAMAGE_PER_AP)
+            apEstimados: Math.floor(player.comboDamage / CONFIG_SALA.damagePerAp)
           }; // Cerramos el contenedor objeto paqueteCombo
 
           server.send(JSON.stringify(paqueteCombo));
 
-          // Abrimos condicional: si la vida del Zombie llegó a 0, procesamos la eliminación
+          // Abrimos condicional: si la vida del objetivo llegó a 0, procesamos la eliminación
           if (victima.hp <= 0) {
             victima.alive = false;
 
@@ -835,17 +782,17 @@ export class ZombieRoom extends DurableObject {
 
             this.broadcast(paqueteMuerte);
             this.cerrarComboJugador(server, player);
-            this.otorgarRecompensa(server, player, AP_KILL_BONUS, "ZOMBIE ELIMINADO");
-            console.log(`[KILL] Humano #${player.id} eliminó al Zombie #${victima.id} con ${armaAtacante.id}${esCabeza ? " (HEADSHOT)" : ""}`);
+            this.otorgarRecompensa(server, player, CONFIG_SALA.apKillBonus, "ZOMBIE ELIMINADO");
+            console.log(`[KILL] #${player.id} (${player.role}) eliminó a #${victima.id} (${victima.role}) con ${armaAtacante.id}`);
             this.verificarFinDeRonda();
-          } // Cerramos condicional de muerte de Zombie
+          } // Cerramos condicional de muerte de objetivo
           return;
         } // Cerramos condicional 'shoot_hit'
 
-        // Abrimos condicional 'zombie_swing': reenvía el zarpazo de un Zombie vivo para animación y sonido 3D
+        // Abrimos condicional 'zombie_swing': reenvía el zarpazo de un bando Zombie vivo para animación y sonido 3D
         if (msg.type === "zombie_swing") {
-          // Abrimos condicional: validamos que sea Zombie y esté vivo
-          if (player.isZombie && player.alive) {
+          // Abrimos condicional: validamos que pertenezca al bando Zombie y esté vivo
+          if (esRolZombie(player.role) && player.alive) {
             // Abrimos el contenedor objeto paqueteSwing
             const paqueteSwing = {
               type: "zombie_swing",
@@ -853,47 +800,101 @@ export class ZombieRoom extends DurableObject {
             }; // Cerramos el contenedor objeto paqueteSwing
 
             this.broadcast(paqueteSwing, server);
-          } // Cerramos condicional de validación de Zombie vivo
+          } // Cerramos condicional de validación de bando Zombie vivo
           return;
         } // Cerramos condicional 'zombie_swing'
 
-        // Abrimos condicional 'zombie_claw': valida alcance de garra e infecta a un Humano
+        // Abrimos condicional 'zombie_claw': valida alcance de garra, chaleco por golpes e infección/daño
         if (msg.type === "zombie_claw") {
-          if (this.roundState !== "PLAYING" || !player.isZombie || !player.alive) return;
+          if (this.roundState !== "PLAYING" || !esRolZombie(player.role) || !player.alive) return;
           const victima = this.buscarJugadorPorId(msg.targetId);
-          if (!victima || !victima.alive || victima.isZombie) return;
+          if (!victima || !victima.alive || !esRolHumano(victima.role)) return;
 
-          const claseAtacanteZ = obtenerClaseZombie(player.zombieClass);
+          const alcanceGarra = (player.stats && player.stats.clawRange) ? player.stats.clawRange : 3.5;
           const distancia = Math.hypot(
             player.x - victima.x,
             player.y - victima.y,
             player.z - victima.z
           );
 
-          // Abrimos condicional: validamos la distancia contra el alcance de garra de la clase del Zombie atacante
-          if (distancia <= claseAtacanteZ.clawRange) {
-            const claseVictimaZ = obtenerClaseZombie(victima.zombieClass);
-            victima.isZombie = true;
-            victima.hp = claseVictimaZ.infectedHp;
-            victima.zombieClass = claseVictimaZ.id;
-            victima.zombieModel = claseVictimaZ.modelId;
+          // Abrimos condicional: validamos la distancia contra el alcance de garra calculado en stats
+          if (distancia <= alcanceGarra) {
+            const ignoraChaleco = Boolean(player.stats && player.stats.ignoreArmor);
 
-            // Abrimos el contenedor objeto paqueteContagio
-            const paqueteContagio = {
-              type: "infect",
-              id: victima.id,
-              attackerId: player.id,
-              hp: victima.hp,
-              zombieClass: victima.zombieClass,
-              zombieModel: victima.zombieModel,
-              isFirstZombie: false,
-              seconds: this.roundTimer
-            }; // Cerramos el contenedor objeto paqueteContagio
+            // Abrimos condicional: si la víctima tiene cargas de chaleco y el atacante no lo ignora, absorbe 1 golpe
+            if (!ignoraChaleco && victima.armorHits > 0) {
+              victima.armorHits--;
+              // Abrimos el contenedor objeto paqueteChaleco para avisar que se absorbió el zarpazo
+              const paqueteChaleco = {
+                type: "armor_hit",
+                id: victima.id,
+                attackerId: player.id,
+                armorHits: victima.armorHits
+              }; // Cerramos el contenedor objeto paqueteChaleco
+              this.broadcast(paqueteChaleco);
+              return;
+            } // Cerramos condicional de absorción por chaleco
 
-            this.broadcast(paqueteContagio);
-            this.otorgarRecompensa(server, player, AP_INFECT_BONUS, "HUMANO INFECTADO");
-            console.log(`[INFECT] Zombie #${player.id} infectó al Humano #${victima.id} (dist: ${distancia.toFixed(2)}m)`);
-            this.verificarFinDeRonda();
+            const puedeInfectar = Boolean(player.stats && player.stats.canInfect) && victima.role === ROLES.HUMAN;
+
+            // Abrimos condicional: si puede infectar, contagiamos; si no (ej. Nemesis o contra Survivor), aplicamos daño letal
+            if (puedeInfectar) {
+              this.aplicarRolJugador(victima, ROLES.ZOMBIE, { isFirstZombie: false });
+
+              // Abrimos el contenedor objeto paqueteContagio
+              const paqueteContagio = {
+                type: "infect",
+                id: victima.id,
+                attackerId: player.id,
+                role: victima.role,
+                isZombie: true,
+                hp: victima.hp,
+                stats: victima.stats,
+                zombieClass: victima.zombieClass,
+                zombieModel: victima.zombieModel,
+                isFirstZombie: false,
+                seconds: this.roundTimer
+              }; // Cerramos el contenedor objeto paqueteContagio
+
+              this.broadcast(paqueteContagio);
+              this.otorgarRecompensa(server, player, CONFIG_SALA.apInfectBonus, "HUMANO INFECTADO");
+              console.log(`[INFECT] #${player.id} infectó a #${victima.id} (dist: ${distancia.toFixed(2)}m)`);
+              this.verificarFinDeRonda();
+            } else {
+              const danioGarra = (player.stats && player.stats.clawDamage) ? player.stats.clawDamage : 100;
+              victima.hp = Math.max(0, victima.hp - danioGarra);
+
+              // Abrimos condicional: si el golpe lo mató, emitimos player_kill; si sobrevivió, damage
+              if (victima.hp <= 0) {
+                victima.alive = false;
+                // Abrimos el contenedor objeto paqueteBajaGarra
+                const paqueteBajaGarra = {
+                  type: "player_kill",
+                  id: victima.id,
+                  killerId: player.id,
+                  weapon: "claw",
+                  isHeadshot: false
+                }; // Cerramos el contenedor objeto paqueteBajaGarra
+                this.broadcast(paqueteBajaGarra);
+                this.otorgarRecompensa(server, player, CONFIG_SALA.apKillBonus, "HUMANO ELIMINADO");
+                this.verificarFinDeRonda();
+              } else {
+                // Abrimos el contenedor objeto paqueteDanioGarra
+                const paqueteDanioGarra = {
+                  type: "damage",
+                  attackerId: player.id,
+                  targetId: victima.id,
+                  weapon: "claw",
+                  hp: victima.hp,
+                  dmg: danioGarra,
+                  isHeadshot: false,
+                  dx: 0,
+                  dy: 0,
+                  dz: 0
+                }; // Cerramos el contenedor objeto paqueteDanioGarra
+                this.broadcast(paqueteDanioGarra);
+              } // Cerramos condicional de muerte vs daño por garra
+            } // Cerramos condicional de infección vs daño directo
           } // Cerramos condicional de alcance válido de garra
           return;
         } // Cerramos condicional 'zombie_claw'
@@ -913,7 +914,7 @@ export class ZombieRoom extends DurableObject {
       }; // Cerramos el contenedor objeto paqueteLeave
 
       this.broadcast(paqueteLeave);
-      console.log(`[LEAVE] Jugador ID ${player.id} desconectado. Restantes: ${this.players.size}/${MAX_PLAYERS}`);
+      console.log(`[LEAVE] Jugador ID ${player.id} desconectado. Restantes: ${this.players.size}/${CONFIG_SALA.maxPlayers}`);
 
       // Abrimos condicional: detenemos el reloj si quedó vacía o verificamos fin de ronda si estaba jugando
       if (this.players.size === 0) {
