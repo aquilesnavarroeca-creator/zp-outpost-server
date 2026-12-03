@@ -7,6 +7,7 @@ export const CONFIG_SALA = {
   prepSeconds: 10,
   roundSeconds: 120,
   roundEndPauseSeconds: 5,
+  respawnCutoffSeconds: 15, // En los últimos 15s no se disparan nuevos respawns de zombies
   comboWindowMs: 3500,
   damagePerAp: 200,
   apKillBonus: 3,
@@ -115,7 +116,7 @@ export function esRolHumano(rol) {
 
 // === FIN: Definición de Roles y Bandos ===
 
-// === INICIO: Configuración de Modos de Juego (reglas por modo listas para los pasos 4, 5 y 7) ===
+// === INICIO: Configuración de Modos de Juego ===
 
 // Abrimos el contenedor objeto CONFIG_MODOS con las reglas específicas de cada modo
 export const CONFIG_MODOS = {
@@ -127,7 +128,8 @@ export const CONFIG_MODOS = {
     lateJoinRole: ROLES.SPECTATOR,
     respawnZombies: true,
     respawnDelaySeconds: 5,
-    allowInfection: true
+    allowInfection: true,
+    replacementZombieRole: ROLES.ZOMBIE
   }, // Cerramos contenedor objeto infection
 
   // Abrimos contenedor objeto del modo Swarm (mitad y mitad, sin contagio, zombies reviven)
@@ -138,7 +140,8 @@ export const CONFIG_MODOS = {
     lateJoinRole: ROLES.SPECTATOR,
     respawnZombies: true,
     respawnDelaySeconds: 5,
-    allowInfection: false
+    allowInfection: false,
+    replacementZombieRole: ROLES.ZOMBIE
   }, // Cerramos contenedor objeto swarm
 
   // Abrimos contenedor objeto del modo Nemesis (1 Nemesis vs todos Humanos, sin respawn ni entrada tardía)
@@ -149,9 +152,15 @@ export const CONFIG_MODOS = {
     lateJoinRole: ROLES.SPECTATOR,
     respawnZombies: false,
     respawnDelaySeconds: 0,
-    allowInfection: false
+    allowInfection: false,
+    replacementZombieRole: ROLES.NEMESIS
   } // Cerramos contenedor objeto nemesis
 }; // Cerramos el contenedor objeto CONFIG_MODOS
+
+// Abrimos la función auxiliar que devuelve la configuración del modo activo con respaldo seguro a infection
+export function obtenerConfigModo(modeId) {
+  return CONFIG_MODOS[modeId] || CONFIG_MODOS.infection;
+} // Cerramos la función auxiliar obtenerConfigModo
 
 // Abrimos la función auxiliar que calcula cuántos zombies iniciales tocan según la cantidad de jugadores
 export function calcularCantidadZombiesIniciales(totalJugadores) {
