@@ -1,6 +1,7 @@
 // src/config.js — Configuración compartida de sala, roles, stats, catálogos y modos
 
 // === INICIO: Constantes globales de sala y progresión ===
+// Abrimos el contenedor objeto CONFIG_SALA con los tiempos y reglas globales de la sala
 export const CONFIG_SALA = {
   maxPlayers: 32,
   minPlayersToStart: 2,
@@ -8,6 +9,7 @@ export const CONFIG_SALA = {
   roundSeconds: 120,
   roundEndPauseSeconds: 5,
   respawnCutoffSeconds: 15, // En los últimos 15s no se disparan nuevos respawns de zombies
+  upgradesPersistSession: true, // true = las mejoras duran toda la sesión; false = se reinician por ronda
   comboWindowMs: 3500,
   damagePerAp: 200,
   apKillBonus: 3,
@@ -118,43 +120,52 @@ export function esRolHumano(rol) {
 
 // === INICIO: Configuración de Modos de Juego ===
 
-// Abrimos el contenedor objeto CONFIG_MODOS con las reglas específicas de cada modo
+// Abrimos el contenedor objeto CONFIG_MODOS con las reglas, mínimos y probabilidades de cada modo
 export const CONFIG_MODOS = {
-  // Abrimos contenedor objeto del modo Infección Simple (modo actual por defecto)
+  // Abrimos contenedor objeto del modo Infección (modo base por defecto)
   infection: {
     id: "infection",
     nombre: "INFECCIÓN",
     minPlayers: 2,
+    chance: 1.0,
     lateJoinRole: ROLES.SPECTATOR,
     respawnZombies: true,
     respawnDelaySeconds: 5,
     allowInfection: true,
-    replacementZombieRole: ROLES.ZOMBIE
+    replacementZombieRole: ROLES.ZOMBIE,
+    winZombiesText: "¡LOS ZOMBIES INFECTARON A TODOS!",
+    winHumansText: "¡LOS HUMANOS ELIMINARON LA PLAGA!"
   }, // Cerramos contenedor objeto infection
-
-  // Abrimos contenedor objeto del modo Swarm (mitad y mitad, sin contagio, zombies reviven)
-  swarm: {
-    id: "swarm",
-    nombre: "SWARM",
-    minPlayers: 4,
-    lateJoinRole: ROLES.SPECTATOR,
-    respawnZombies: true,
-    respawnDelaySeconds: 5,
-    allowInfection: false,
-    replacementZombieRole: ROLES.ZOMBIE
-  }, // Cerramos contenedor objeto swarm
 
   // Abrimos contenedor objeto del modo Nemesis (1 Nemesis vs todos Humanos, sin respawn ni entrada tardía)
   nemesis: {
     id: "nemesis",
     nombre: "NEMESIS",
-    minPlayers: 4,
+    minPlayers: 6,
+    chance: 0.25, // 25% de probabilidad cuando hay 6 o más jugadores (se puede forzar con 2 para pruebas)
     lateJoinRole: ROLES.SPECTATOR,
     respawnZombies: false,
     respawnDelaySeconds: 0,
     allowInfection: false,
-    replacementZombieRole: ROLES.NEMESIS
-  } // Cerramos contenedor objeto nemesis
+    replacementZombieRole: ROLES.NEMESIS,
+    winZombiesText: "¡EL NEMESIS ELIMINÓ A TODOS LOS HUMANOS!",
+    winHumansText: "¡LOS HUMANOS DERROTARON AL NEMESIS!"
+  }, // Cerramos contenedor objeto nemesis
+
+  // Abrimos contenedor objeto del modo Swarm (reservado para futuro)
+  swarm: {
+    id: "swarm",
+    nombre: "SWARM",
+    minPlayers: 4,
+    chance: 0,
+    lateJoinRole: ROLES.SPECTATOR,
+    respawnZombies: true,
+    respawnDelaySeconds: 5,
+    allowInfection: false,
+    replacementZombieRole: ROLES.ZOMBIE,
+    winZombiesText: "¡LOS ZOMBIES ARRASARON EN SWARM!",
+    winHumansText: "¡LOS HUMANOS RESISTIERON EL ENJAMBRE!"
+  } // Cerramos contenedor objeto swarm
 }; // Cerramos el contenedor objeto CONFIG_MODOS
 
 // Abrimos la función auxiliar que devuelve la configuración del modo activo con respaldo seguro a infection
@@ -276,13 +287,13 @@ export function obtenerArmaActivaDeLoadout(loadout) {
   return ARMA_DEFAULT_ID;
 } // Cerramos la función auxiliar obtenerArmaActivaDeLoadout
 
-// Abrimos la función central que calcula las stats finales de un jugador sumando rol + clase (+ futuras mejoras)
+// Abrimos la función central que calcula las stats finales de un jugador sumando rol + clase + mejoras
 export function calcularStatsJugador(player, opciones = {}) {
   const rol = player.role || ROLES.HUMAN;
   const baseRol = STATS_BASE_POR_ROL[rol] || STATS_BASE_POR_ROL[ROLES.HUMAN];
   const mejoras = player.upgrades || {};
 
-  // Inicializamos el objeto de stats finales partiendo de la tabla del rol
+  // Inicializamos las stats finales partiendo de la tabla del rol
   let maxHp = 100;
   let speedMult = baseRol.speedMult;
   let gravityMult = baseRol.gravityMult;
@@ -291,23 +302,26 @@ export function calcularStatsJugador(player, opciones = {}) {
   let clawRange = baseRol.clawRange;
   let clawDamage = baseRol.clawDamage;
   let maxArmorHits = 0;
+  let regenPerSec = 0;
 
   // Abrimos condicional: calculamos vida y multiplicadores combinando con la clase correspondiente al rol
   if (rol === ROLES.HUMAN) {
     const claseH = obtenerClaseHumana(player.humanClass);
     maxHp = claseH.hp + (mejoras.humanHp || 0) * 20;
-    speedMult *= (claseH.speedMult || 1.0);
-    gravityMult *= (claseH.gravityMult || 1.0);
+    speedMult *= (claseH.speedMult || 1.0) * (1 + (mejoras.humanSpeed || 0) * 0.04);
+    gravityMult *= (claseH.gravityMult || 1.0) * Math.max(0.75, 1 - (mejoras.humanGravity || 0) * 0.05);
+    damageMult *= (1 + (mejoras.humanDamage || 0) * 0.10);
     // El chaleco humano protege por cantidad de golpes (nivel 0..3 = 0..3 zarpazos absorbidos)
     maxArmorHits = Math.min(3, Math.max(0, mejoras.humanArmor || 0));
   } else if (rol === ROLES.ZOMBIE) {
     const claseZ = obtenerClaseZombie(player.zombieClass);
     const esPrimero = Boolean(opciones.isFirstZombie);
     maxHp = (esPrimero ? claseZ.firstZombieHp : claseZ.infectedHp) + (mejoras.zombieHp || 0) * 150;
-    clawRange = claseZ.clawRange;
-    speedMult *= (claseZ.speedMult || 1.0);
-    gravityMult *= (claseZ.gravityMult || 1.0);
-    knockbackMult *= (claseZ.knockbackMult || 1.0);
+    clawRange = claseZ.clawRange + (mejoras.zombieClaw || 0) * 0.15;
+    speedMult *= (claseZ.speedMult || 1.0) * (1 + (mejoras.zombieSpeed || 0) * 0.04);
+    gravityMult *= (claseZ.gravityMult || 1.0) * Math.max(0.70, 1 - (mejoras.zombieGravity || 0) * 0.05);
+    knockbackMult *= (claseZ.knockbackMult || 1.0) * Math.max(0.45, 1 - (mejoras.zombieKnockback || 0) * 0.12);
+    regenPerSec = (mejoras.zombieRegen || 0) * 15;
   } else if (rol === ROLES.NEMESIS) {
     const humanosPresentes = Math.max(1, opciones.humanCount || 1);
     maxHp = baseRol.baseHp + humanosPresentes * baseRol.hpPerHuman;
@@ -325,6 +339,7 @@ export function calcularStatsJugador(player, opciones = {}) {
     clawRange: Number(clawRange.toFixed(2)),
     clawDamage,
     maxArmorHits,
+    regenPerSec,
     canInfect: baseRol.canInfect,
     ignoreArmor: baseRol.ignoreArmor,
     hasWeapon: baseRol.hasWeapon
