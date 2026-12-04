@@ -952,14 +952,15 @@ export class ZombieRoom extends DurableObject {
           return;
         } // Cerramos condicional 'shoot_hit'
 
-        // Abrimos condicional 'zombie_swing': reenvía el zarpazo de un bando Zombie/Nemesis vivo para animación y sonido 3D
+      // Abrimos condicional 'zombie_swing': reenvía el zarpazo de un bando Zombie/Nemesis vivo para animación y sonido 3D
         if (msg.type === "zombie_swing") {
           // Abrimos condicional: validamos que pertenezca al bando Zombie y esté vivo
           if (esRolZombie(player.role) && player.alive) {
-            // Abrimos el contenedor objeto paqueteSwing
+            // Abrimos el contenedor objeto paqueteSwing incluyendo si el zarpazo fue al aire
             const paqueteSwing = {
               type: "zombie_swing",
-              id: player.id
+              id: player.id,
+              enAire: msg.enAire !== false
             }; // Cerramos el contenedor objeto paqueteSwing
 
             this.broadcast(paqueteSwing, server);
