@@ -189,6 +189,14 @@ export const CATALOGO_ARMAS = {
   } // Cerramos el contenedor objeto deagle
 }; // Cerramos el contenedor objeto CATALOGO_ARMAS
 
+// Abrimos el contenedor objeto CONFIG_MUNICION (estilo zp_human_unlimited_ammo de Zombie Plague)
+//   "normal"   ... se gastan balas y reserva (comportamiento clásico)
+//   "reserva"  ... la reserva es infinita: hay que recargar, pero nunca te quedás sin balas
+//   "cargador" ... el cargador nunca baja: se dispara sin parar y no hace falta recargar
+export const CONFIG_MUNICION = {
+  modo: "cargador"
+}; // Cerramos el contenedor objeto CONFIG_MUNICION
+
 // === FIN: Catálogo de armas ===
 
 // === INICIO: Clases de Humanos y Zombies ===
