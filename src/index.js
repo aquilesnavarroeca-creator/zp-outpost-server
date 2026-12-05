@@ -21,6 +21,7 @@ import {
   calcularStatsJugador
 } from "./config.js";
 import { REGISTRO_MODOS, obtenerModuloModo, elegirModoParaRonda } from "./modes/index.js";
+import { GestorBotsZP } from "./bots/cerebro-bots.js";
 
 // Abrimos la clase DurableObject ZombieRoom que gestiona una sala completa de Zombie Plague
 export class ZombieRoom extends DurableObject {
@@ -36,7 +37,26 @@ export class ZombieRoom extends DurableObject {
     this.roundTimer = 0;
     this.loopId = null;
     this.snapshotLoopId = null;
+    // Bots del servidor (aparecen cuando entra el primer jugador real y se van cuando se va el último)
+    this.bots = new GestorBotsZP(this);
   } // Cerramos el constructor de la sala
+
+  // Abrimos el método que cuenta solo a las personas conectadas (sin bots)
+  contarJugadoresReales() {
+    let cantidad = 0;
+    for (const socket of this.players.keys()) {
+      if (!socket.esBot) cantidad++;
+    }
+    return cantidad;
+  } // Cerramos el método contarJugadoresReales
+
+  // Abrimos el método que decide con qué rol entra alguien según el estado de la ronda
+  rolInicialSegunRonda() {
+    const modoActivo = obtenerConfigModo(this.roundMode);
+    if (this.roundState === "PLAYING") return modoActivo.lateJoinRole || ROLES.SPECTATOR;
+    if (this.roundState === "ROUND_END") return ROLES.SPECTATOR;
+    return ROLES.HUMAN;
+  } // Cerramos el método rolInicialSegunRonda
 
   // Abrimos el método auxiliar que busca un jugador conectado por su ID numérico
   buscarJugadorPorId(idBuscado) {
@@ -75,7 +95,9 @@ export class ZombieRoom extends DurableObject {
       zombieClass: player.zombieClass,
       zombieModel: player.zombieModel,
       flashlight: Boolean(player.flashlight),
-      level: player.level
+      level: player.level,
+      name: player.name || null,
+      bot: Boolean(player.bot)
     }; // Cerramos el contenedor objeto datosPublicos
     return datosPublicos;
   } // Cerramos el método serializarJugador
@@ -250,6 +272,8 @@ export class ZombieRoom extends DurableObject {
       // Abrimos condicional: si está muerto, tiene respawn programado y ya se cumplió el tiempo
       if (!p.alive && p.respawnAt > 0 && ahora >= p.respawnAt) {
         this.aplicarRolJugador(p, ROLES.ZOMBIE, { isFirstZombie: false });
+        // Los bots reaparecen en un spawn del mapa (los jugadores reales se ubican solos en su cliente)
+        this.bots.reubicarSiEsBot(p);
 
         // Abrimos el contenedor objeto paqueteRespawn enviado a toda la sala
         const paqueteRespawn = {
@@ -308,11 +332,14 @@ export class ZombieRoom extends DurableObject {
 
   // Abrimos el método que junta en un solo paquete a todos los jugadores que se movieron en este tick
   emitirSnapshotMovimientos() {
-    // Abrimos condicional: si la sala quedó vacía, detenemos el temporizador para permitir hibernación
-    if (this.players.size === 0) {
+    // Abrimos condicional: si no quedó ninguna persona, detenemos el temporizador para permitir hibernación
+    if (this.contarJugadoresReales() === 0) {
       this.detenerTickSnapshots();
       return;
     } // Cerramos condicional de sala vacía
+
+    // Los bots piensan y se mueven al mismo ritmo que los snapshots (20 veces por segundo)
+    this.bots.actualizar(0.05);
 
     // Abrimos el contenedor array listaMovimientos para acumular solo a quienes cambiaron en este tick
     const listaMovimientos = []; // Cerramos el contenedor array listaMovimientos
@@ -482,6 +509,8 @@ export class ZombieRoom extends DurableObject {
     for (const p of this.players.values()) {
       this.restaurarJugadorComoHumano(p);
     } // Cerramos bucle de reinicio de jugadores
+    // Los bots vuelven a un spawn al empezar cada ronda
+    this.bots.reubicarTodos();
 
     this.roundState = "COUNTDOWN";
     this.roundMode = CONFIG_MODOS.infection.id;
@@ -616,35 +645,11 @@ export class ZombieRoom extends DurableObject {
     console.log(`[ZP] Fin de ronda (${this.roundMode}). Ganador: ${ganador} (${motivo})`);
   } // Cerramos el método finalizarRonda
 
-  // Abrimos el método fetch que recibe y gestiona cada conexión WebSocket nueva
-  async fetch(request) {
-    // Abrimos condicional: rechazamos peticiones HTTP que no sean Upgrade a WebSocket
-    if (request.headers.get("Upgrade") !== "websocket") {
-      return new Response("Se esperaba una conexión WebSocket", { status: 426 });
-    } // Cerramos condicional de verificación WebSocket
-
-    // Abrimos condicional: rechazamos nuevas conexiones si la sala alcanzó el tope de 32 jugadores
-    if (this.players.size >= CONFIG_SALA.maxPlayers) {
-      return new Response(`Sala llena (${CONFIG_SALA.maxPlayers}/${CONFIG_SALA.maxPlayers})`, { status: 503 });
-    } // Cerramos condicional de cupo máximo
-
-    const pair = new WebSocketPair();
-    const client = pair[0];
-    const server = pair[1];
-    server.accept();
-
+  // Abrimos el método que arma un jugador nuevo (persona o bot) con su rol, clase y equipamiento inicial
+  crearJugadorBase(rolInicial) {
     const claseHumanaInicial = obtenerClaseHumana(CLASE_HUMANO_DEFAULT_ID);
     const claseZombieInicial = obtenerClaseZombie(CLASE_ZOMBIE_DEFAULT_ID);
     const loadoutInicial = crearLoadoutInicial();
-
-    // Decidimos el rol inicial según el estado de la ronda y la configuración del modo activo
-    const modoActivo = obtenerConfigModo(this.roundMode);
-    let rolInicial = ROLES.HUMAN;
-    if (this.roundState === "PLAYING") {
-      rolInicial = modoActivo.lateJoinRole || ROLES.SPECTATOR;
-    } else if (this.roundState === "ROUND_END") {
-      rolInicial = ROLES.SPECTATOR;
-    } // Cerramos condicional de rol inicial según estado de ronda
 
     // Abrimos el contenedor objeto player con su estado completo
     const player = {
@@ -682,6 +687,213 @@ export class ZombieRoom extends DurableObject {
 
     // Calculamos sus stats iniciales según el rol asignado
     this.aplicarRolJugador(player, rolInicial, { isFirstZombie: false });
+    return player;
+  } // Cerramos el método crearJugadorBase
+
+  // Abrimos el método que valida una bala de un Humano contra un Zombie/Nemesis (personas y bots)
+  procesarImpactoBala(socket, player, msg) {
+    if (this.roundState !== "PLAYING" || !esRolHumano(player.role) || !player.alive) return;
+    const victima = this.buscarJugadorPorId(msg.targetId);
+    if (!victima || !victima.alive || !esRolZombie(victima.role)) return;
+
+    // Calculamos el daño aplicando el multiplicador de daño del rol/mejoras del atacante
+    const armaAtacante = obtenerArmaServidor(player.weapon);
+    const esCabeza = !!msg.isHeadshot;
+    const multDanio = (player.stats && player.stats.damageMult) ? player.stats.damageMult : 1.0;
+    const danioBase = esCabeza ? armaAtacante.headshotDamage : armaAtacante.damage;
+    const danio = Math.round(danioBase * multDanio);
+    victima.hp = Math.max(0, victima.hp - danio);
+
+    // Abrimos el contenedor objeto paqueteDanio
+    const paqueteDanio = {
+      type: "damage",
+      attackerId: player.id,
+      targetId: victima.id,
+      weapon: armaAtacante.id,
+      hp: victima.hp,
+      dmg: danio,
+      isHeadshot: esCabeza,
+      dx: Number(msg.dx) || 0,
+      dy: Number(msg.dy) || 0,
+      dz: Number(msg.dz) || 0
+    }; // Cerramos el contenedor objeto paqueteDanio
+
+    this.broadcast(paqueteDanio);
+    // Si la víctima es un bot, la bala lo empuja hacia atrás como a un zombie de verdad
+    this.bots.empujar(victima, Number(msg.dx) || 0, Number(msg.dz) || 0);
+
+    player.comboDamage += danio;
+    player.comboHits++;
+    player.comboEndTime = Date.now() + CONFIG_SALA.comboWindowMs;
+
+    // Abrimos el contenedor objeto paqueteCombo enviado solo al atacante
+    const paqueteCombo = {
+      type: "combo_update",
+      damage: player.comboDamage,
+      hits: player.comboHits,
+      apEstimados: Math.floor(player.comboDamage / CONFIG_SALA.damagePerAp)
+    }; // Cerramos el contenedor objeto paqueteCombo
+
+    socket.send(JSON.stringify(paqueteCombo));
+
+    // Abrimos condicional: si la vida del objetivo llegó a 0, procesamos la eliminación y posible respawn
+    if (victima.hp <= 0) {
+      victima.alive = false;
+
+      const modoCfg = obtenerConfigModo(this.roundMode);
+      const puedeRevivir = modoCfg.respawnZombies
+        && victima.role === ROLES.ZOMBIE
+        && this.roundTimer > CONFIG_SALA.respawnCutoffSeconds;
+
+      const demoraSeg = puedeRevivir ? (modoCfg.respawnDelaySeconds || 5) : 0;
+      victima.respawnAt = puedeRevivir ? (Date.now() + demoraSeg * 1000) : 0;
+
+      // Abrimos el contenedor objeto paqueteMuerte con indicador de si reaparece
+      const paqueteMuerte = {
+        type: "player_kill",
+        id: victima.id,
+        killerId: player.id,
+        weapon: armaAtacante.id,
+        isHeadshot: esCabeza,
+        willRespawn: puedeRevivir,
+        respawnIn: demoraSeg
+      }; // Cerramos el contenedor objeto paqueteMuerte
+
+      this.broadcast(paqueteMuerte);
+      this.cerrarComboJugador(socket, player);
+      const premioBaja = victima.role === ROLES.NEMESIS ? CONFIG_SALA.apKillBonus * 3 : CONFIG_SALA.apKillBonus;
+      const motivoBaja = victima.role === ROLES.NEMESIS ? "NEMESIS ELIMINADO" : "ZOMBIE ELIMINADO";
+      this.otorgarRecompensa(socket, player, premioBaja, motivoBaja);
+      console.log(`[KILL] #${player.id} eliminó a #${victima.id} (${victima.role})${puedeRevivir ? ` (respawn en ${demoraSeg}s)` : ""}`);
+      this.verificarFinDeRonda();
+    } // Cerramos condicional de muerte de objetivo
+  } // Cerramos el método procesarImpactoBala
+
+  // Abrimos el método que valida el zarpazo de un Zombie/Nemesis: chaleco, infección o daño (personas y bots)
+  procesarGarra(socket, player, msg) {
+    if (this.roundState !== "PLAYING" || !esRolZombie(player.role) || !player.alive) return;
+    const victima = this.buscarJugadorPorId(msg.targetId);
+    if (!victima || !victima.alive || !esRolHumano(victima.role)) return;
+
+    const alcanceGarra = (player.stats && player.stats.clawRange) ? player.stats.clawRange : 3.5;
+    const distancia = Math.hypot(
+      player.x - victima.x,
+      player.y - victima.y,
+      player.z - victima.z
+    );
+
+    // Abrimos condicional: validamos la distancia contra el alcance de garra calculado en stats
+    if (distancia <= alcanceGarra) {
+      const ignoraChaleco = Boolean(player.stats && player.stats.ignoreArmor);
+
+      // Abrimos condicional: si la víctima tiene cargas de chaleco y el atacante no lo ignora, absorbe 1 golpe
+      if (!ignoraChaleco && victima.armorHits > 0) {
+        victima.armorHits--;
+        // Abrimos el contenedor objeto paqueteChaleco para avisar que se absorbió el zarpazo
+        const paqueteChaleco = {
+          type: "armor_hit",
+          id: victima.id,
+          attackerId: player.id,
+          armorHits: victima.armorHits
+        }; // Cerramos el contenedor objeto paqueteChaleco
+        this.broadcast(paqueteChaleco);
+        return;
+      } // Cerramos condicional de absorción por chaleco
+
+      const modoCfg = obtenerConfigModo(this.roundMode);
+      const puedeInfectar = Boolean(modoCfg.allowInfection)
+        && Boolean(player.stats && player.stats.canInfect)
+        && victima.role === ROLES.HUMAN;
+
+      // Abrimos condicional: si puede infectar, contagiamos; si no (ej. Nemesis), aplicamos daño letal
+      if (puedeInfectar) {
+        this.aplicarRolJugador(victima, ROLES.ZOMBIE, { isFirstZombie: false });
+
+        // Abrimos el contenedor objeto paqueteContagio
+        const paqueteContagio = {
+          type: "infect",
+          id: victima.id,
+          attackerId: player.id,
+          role: victima.role,
+          isZombie: true,
+          hp: victima.hp,
+          stats: victima.stats,
+          zombieClass: victima.zombieClass,
+          zombieModel: victima.zombieModel,
+          isFirstZombie: false,
+          seconds: this.roundTimer
+        }; // Cerramos el contenedor objeto paqueteContagio
+
+        this.broadcast(paqueteContagio);
+        this.otorgarRecompensa(socket, player, CONFIG_SALA.apInfectBonus, "HUMANO INFECTADO");
+        console.log(`[INFECT] #${player.id} infectó a #${victima.id} (dist: ${distancia.toFixed(2)}m)`);
+        this.verificarFinDeRonda();
+      } else {
+        const danioGarra = (player.stats && player.stats.clawDamage) ? player.stats.clawDamage : 100;
+        victima.hp = Math.max(0, victima.hp - danioGarra);
+
+        // Abrimos condicional: si el golpe lo mató, emitimos player_kill; si sobrevivió, damage
+        if (victima.hp <= 0) {
+          victima.alive = false;
+          victima.respawnAt = 0;
+          // Abrimos el contenedor objeto paqueteBajaGarra
+          const paqueteBajaGarra = {
+            type: "player_kill",
+            id: victima.id,
+            killerId: player.id,
+            weapon: "claw",
+            isHeadshot: false,
+            willRespawn: false,
+            respawnIn: 0
+          }; // Cerramos el contenedor objeto paqueteBajaGarra
+          this.broadcast(paqueteBajaGarra);
+          this.otorgarRecompensa(socket, player, CONFIG_SALA.apKillBonus, "HUMANO ELIMINADO");
+          this.verificarFinDeRonda();
+        } else {
+          // Abrimos el contenedor objeto paqueteDanioGarra
+          const paqueteDanioGarra = {
+            type: "damage",
+            attackerId: player.id,
+            targetId: victima.id,
+            weapon: "claw",
+            hp: victima.hp,
+            dmg: danioGarra,
+            isHeadshot: false,
+            dx: 0,
+            dy: 0,
+            dz: 0
+          }; // Cerramos el contenedor objeto paqueteDanioGarra
+          this.broadcast(paqueteDanioGarra);
+        } // Cerramos condicional de muerte vs daño por garra
+      } // Cerramos condicional de infección vs daño directo
+    } // Cerramos condicional de alcance válido de garra
+  } // Cerramos el método procesarGarra
+
+  // Abrimos el método fetch que recibe y gestiona cada conexión WebSocket nueva
+  async fetch(request) {
+    // Abrimos condicional: rechazamos peticiones HTTP que no sean Upgrade a WebSocket
+    if (request.headers.get("Upgrade") !== "websocket") {
+      return new Response("Se esperaba una conexión WebSocket", { status: 426 });
+    } // Cerramos condicional de verificación WebSocket
+
+    // Abrimos condicional: rechazamos nuevas conexiones si la sala alcanzó el tope de 32 jugadores
+    if (this.players.size >= CONFIG_SALA.maxPlayers) {
+      return new Response(`Sala llena (${CONFIG_SALA.maxPlayers}/${CONFIG_SALA.maxPlayers})`, { status: 503 });
+    } // Cerramos condicional de cupo máximo
+
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    server.accept();
+
+    const rolInicial = this.rolInicialSegunRonda();
+
+    // Abrimos condicional: si es la primera persona en entrar, sumamos los bots a la sala
+    if (this.contarJugadoresReales() === 0 && CONFIG_SALA.cantidadBots > 0) {
+      this.bots.asegurarBots(CONFIG_SALA.cantidadBots, () => this.crearJugadorBase(this.rolInicialSegunRonda()));
+    } // Cerramos condicional de bots
+
+    const player = this.crearJugadorBase(rolInicial);
 
     this.players.set(server, player);
     this.iniciarRelojSala();
@@ -987,79 +1199,7 @@ export class ZombieRoom extends DurableObject {
 
         // Abrimos condicional 'shoot_hit': valida impacto de bala de un bando Humano contra un bando Zombie/Nemesis
         if (msg.type === "shoot_hit") {
-          if (this.roundState !== "PLAYING" || !esRolHumano(player.role) || !player.alive) return;
-          const victima = this.buscarJugadorPorId(msg.targetId);
-          if (!victima || !victima.alive || !esRolZombie(victima.role)) return;
-
-          // Calculamos el daño aplicando el multiplicador de daño del rol/mejoras del atacante
-          const armaAtacante = obtenerArmaServidor(player.weapon);
-          const esCabeza = !!msg.isHeadshot;
-          const multDanio = (player.stats && player.stats.damageMult) ? player.stats.damageMult : 1.0;
-          const danioBase = esCabeza ? armaAtacante.headshotDamage : armaAtacante.damage;
-          const danio = Math.round(danioBase * multDanio);
-          victima.hp = Math.max(0, victima.hp - danio);
-
-          // Abrimos el contenedor objeto paqueteDanio
-          const paqueteDanio = {
-            type: "damage",
-            attackerId: player.id,
-            targetId: victima.id,
-            weapon: armaAtacante.id,
-            hp: victima.hp,
-            dmg: danio,
-            isHeadshot: esCabeza,
-            dx: Number(msg.dx) || 0,
-            dy: Number(msg.dy) || 0,
-            dz: Number(msg.dz) || 0
-          }; // Cerramos el contenedor objeto paqueteDanio
-
-          this.broadcast(paqueteDanio);
-
-          player.comboDamage += danio;
-          player.comboHits++;
-          player.comboEndTime = Date.now() + CONFIG_SALA.comboWindowMs;
-
-          // Abrimos el contenedor objeto paqueteCombo enviado solo al atacante
-          const paqueteCombo = {
-            type: "combo_update",
-            damage: player.comboDamage,
-            hits: player.comboHits,
-            apEstimados: Math.floor(player.comboDamage / CONFIG_SALA.damagePerAp)
-          }; // Cerramos el contenedor objeto paqueteCombo
-
-          server.send(JSON.stringify(paqueteCombo));
-
-          // Abrimos condicional: si la vida del objetivo llegó a 0, procesamos la eliminación y posible respawn
-          if (victima.hp <= 0) {
-            victima.alive = false;
-
-            const modoCfg = obtenerConfigModo(this.roundMode);
-            const puedeRevivir = modoCfg.respawnZombies
-              && victima.role === ROLES.ZOMBIE
-              && this.roundTimer > CONFIG_SALA.respawnCutoffSeconds;
-
-            const demoraSeg = puedeRevivir ? (modoCfg.respawnDelaySeconds || 5) : 0;
-            victima.respawnAt = puedeRevivir ? (Date.now() + demoraSeg * 1000) : 0;
-
-            // Abrimos el contenedor objeto paqueteMuerte con indicador de si reaparece
-            const paqueteMuerte = {
-              type: "player_kill",
-              id: victima.id,
-              killerId: player.id,
-              weapon: armaAtacante.id,
-              isHeadshot: esCabeza,
-              willRespawn: puedeRevivir,
-              respawnIn: demoraSeg
-            }; // Cerramos el contenedor objeto paqueteMuerte
-
-            this.broadcast(paqueteMuerte);
-            this.cerrarComboJugador(server, player);
-            const premioBaja = victima.role === ROLES.NEMESIS ? CONFIG_SALA.apKillBonus * 3 : CONFIG_SALA.apKillBonus;
-            const motivoBaja = victima.role === ROLES.NEMESIS ? "NEMESIS ELIMINADO" : "ZOMBIE ELIMINADO";
-            this.otorgarRecompensa(server, player, premioBaja, motivoBaja);
-            console.log(`[KILL] #${player.id} eliminó a #${victima.id} (${victima.role})${puedeRevivir ? ` (respawn en ${demoraSeg}s)` : ""}`);
-            this.verificarFinDeRonda();
-          } // Cerramos condicional de muerte de objetivo
+          this.procesarImpactoBala(server, player, msg);
           return;
         } // Cerramos condicional 'shoot_hit'
 
@@ -1081,102 +1221,7 @@ export class ZombieRoom extends DurableObject {
 
         // Abrimos condicional 'zombie_claw': valida alcance de garra, chaleco por golpes e infección/daño
         if (msg.type === "zombie_claw") {
-          if (this.roundState !== "PLAYING" || !esRolZombie(player.role) || !player.alive) return;
-          const victima = this.buscarJugadorPorId(msg.targetId);
-          if (!victima || !victima.alive || !esRolHumano(victima.role)) return;
-
-          const alcanceGarra = (player.stats && player.stats.clawRange) ? player.stats.clawRange : 3.5;
-          const distancia = Math.hypot(
-            player.x - victima.x,
-            player.y - victima.y,
-            player.z - victima.z
-          );
-
-          // Abrimos condicional: validamos la distancia contra el alcance de garra calculado en stats
-          if (distancia <= alcanceGarra) {
-            const ignoraChaleco = Boolean(player.stats && player.stats.ignoreArmor);
-
-            // Abrimos condicional: si la víctima tiene cargas de chaleco y el atacante no lo ignora, absorbe 1 golpe
-            if (!ignoraChaleco && victima.armorHits > 0) {
-              victima.armorHits--;
-              // Abrimos el contenedor objeto paqueteChaleco para avisar que se absorbió el zarpazo
-              const paqueteChaleco = {
-                type: "armor_hit",
-                id: victima.id,
-                attackerId: player.id,
-                armorHits: victima.armorHits
-              }; // Cerramos el contenedor objeto paqueteChaleco
-              this.broadcast(paqueteChaleco);
-              return;
-            } // Cerramos condicional de absorción por chaleco
-
-            const modoCfg = obtenerConfigModo(this.roundMode);
-            const puedeInfectar = Boolean(modoCfg.allowInfection)
-              && Boolean(player.stats && player.stats.canInfect)
-              && victima.role === ROLES.HUMAN;
-
-            // Abrimos condicional: si puede infectar, contagiamos; si no (ej. Nemesis), aplicamos daño letal
-            if (puedeInfectar) {
-              this.aplicarRolJugador(victima, ROLES.ZOMBIE, { isFirstZombie: false });
-
-              // Abrimos el contenedor objeto paqueteContagio
-              const paqueteContagio = {
-                type: "infect",
-                id: victima.id,
-                attackerId: player.id,
-                role: victima.role,
-                isZombie: true,
-                hp: victima.hp,
-                stats: victima.stats,
-                zombieClass: victima.zombieClass,
-                zombieModel: victima.zombieModel,
-                isFirstZombie: false,
-                seconds: this.roundTimer
-              }; // Cerramos el contenedor objeto paqueteContagio
-
-              this.broadcast(paqueteContagio);
-              this.otorgarRecompensa(server, player, CONFIG_SALA.apInfectBonus, "HUMANO INFECTADO");
-              console.log(`[INFECT] #${player.id} infectó a #${victima.id} (dist: ${distancia.toFixed(2)}m)`);
-              this.verificarFinDeRonda();
-            } else {
-              const danioGarra = (player.stats && player.stats.clawDamage) ? player.stats.clawDamage : 100;
-              victima.hp = Math.max(0, victima.hp - danioGarra);
-
-              // Abrimos condicional: si el golpe lo mató, emitimos player_kill; si sobrevivió, damage
-              if (victima.hp <= 0) {
-                victima.alive = false;
-                victima.respawnAt = 0;
-                // Abrimos el contenedor objeto paqueteBajaGarra
-                const paqueteBajaGarra = {
-                  type: "player_kill",
-                  id: victima.id,
-                  killerId: player.id,
-                  weapon: "claw",
-                  isHeadshot: false,
-                  willRespawn: false,
-                  respawnIn: 0
-                }; // Cerramos el contenedor objeto paqueteBajaGarra
-                this.broadcast(paqueteBajaGarra);
-                this.otorgarRecompensa(server, player, CONFIG_SALA.apKillBonus, "HUMANO ELIMINADO");
-                this.verificarFinDeRonda();
-              } else {
-                // Abrimos el contenedor objeto paqueteDanioGarra
-                const paqueteDanioGarra = {
-                  type: "damage",
-                  attackerId: player.id,
-                  targetId: victima.id,
-                  weapon: "claw",
-                  hp: victima.hp,
-                  dmg: danioGarra,
-                  isHeadshot: false,
-                  dx: 0,
-                  dy: 0,
-                  dz: 0
-                }; // Cerramos el contenedor objeto paqueteDanioGarra
-                this.broadcast(paqueteDanioGarra);
-              } // Cerramos condicional de muerte vs daño por garra
-            } // Cerramos condicional de infección vs daño directo
-          } // Cerramos condicional de alcance válido de garra
+          this.procesarGarra(server, player, msg);
           return;
         } // Cerramos condicional 'zombie_claw'
       } catch (err) {
@@ -1197,8 +1242,9 @@ export class ZombieRoom extends DurableObject {
       this.broadcast(paqueteLeave);
       console.log(`[LEAVE] Jugador ID ${player.id} desconectado. Restantes: ${this.players.size}/${CONFIG_SALA.maxPlayers}`);
 
-      // Abrimos condicional: detenemos el reloj si quedó vacía o verificamos reglas P0 si estaba jugando
-      if (this.players.size === 0) {
+      // Abrimos condicional: si no queda ninguna persona sacamos a los bots y detenemos el reloj
+      if (this.contarJugadoresReales() === 0) {
+        this.bots.quitarTodos();
         this.detenerRelojSala();
       } else if (this.roundState === "PLAYING") {
         this.verificarFinDeRonda({ porDesconexion: true });

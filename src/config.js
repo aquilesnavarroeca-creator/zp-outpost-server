@@ -6,6 +6,7 @@
 export const CONFIG_SALA = {
   maxPlayers: 32,
   minPlayersToStart: 2,
+  cantidadBots: 4,        // Bots del servidor (Humanos/Zombies/Nemesis). 0 = sin bots. Juegan en zm_fox
   prepSeconds: 10,
   roundSeconds: 120,
   roundEndPauseSeconds: 5,
