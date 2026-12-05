@@ -194,7 +194,7 @@ export const CATALOGO_ARMAS = {
 //   "reserva"  ... la reserva es infinita: hay que recargar, pero nunca te quedás sin balas
 //   "cargador" ... el cargador nunca baja: se dispara sin parar y no hace falta recargar
 export const CONFIG_MUNICION = {
-  modo: "cargador"
+  modo: "reserva"
 }; // Cerramos el contenedor objeto CONFIG_MUNICION
 
 // === FIN: Catálogo de armas ===
