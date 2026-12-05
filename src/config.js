@@ -202,8 +202,31 @@ export const CATALOGO_ARMAS_SERVIDOR = {
     familiaAnim: "carbine",
     damage: 45,
     headshotDamage: 95,
+    magSize: 30,
+    resMax: 180,
+    fireRate: 0.082,
+    reloadTime: 2.3,
+    auto: true,
+    calibre: "AUTO · 5.56",
     minLevel: 1
-  } // Cerramos el contenedor objeto mk7_carbine
+  }, // Cerramos el contenedor objeto mk7_carbine
+
+  // Abrimos el contenedor objeto de la pistola Desert Eagle (slot secundario)
+  deagle: {
+    id: "deagle",
+    nombre: "DESERT EAGLE",
+    slot: "secondary",
+    familiaAnim: "onehanded",
+    damage: 65,
+    headshotDamage: 155,
+    magSize: 7,
+    resMax: 35,
+    fireRate: 0.225,
+    reloadTime: 2.2,
+    auto: false,
+    calibre: "SEMI · .50 AE",
+    minLevel: 1
+  } // Cerramos el contenedor objeto deagle
 }; // Cerramos el contenedor objeto CATALOGO_ARMAS_SERVIDOR
 
 // Abrimos el contenedor objeto CLASES_HUMANOS_SERVIDOR
@@ -262,7 +285,7 @@ export function crearLoadoutInicial() {
   // Abrimos el contenedor objeto loadout con un espacio por cada slot disponible
   const loadout = {
     primary: ARMA_DEFAULT_ID,
-    secondary: null,
+    secondary: "deagle",
     melee: null,
     grenade: null
   }; // Cerramos el contenedor objeto loadout
