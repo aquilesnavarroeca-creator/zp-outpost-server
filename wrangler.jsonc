@@ -4,6 +4,14 @@
   "main": "src/index.js",
   "compatibility_date": "2026-01-01",
 
+  // Abre configuración de archivos estáticos: public/compartido/reglas.js lo usan servidor y cliente
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true // El Worker decide: /compartido/* con CORS, WebSocket a la sala, el resto archivo estático
+  },
+  // Cierra configuración de archivos estáticos
+
   // Abre configuración de enlaces (bindings) a Durable Objects
   "durable_objects": {
     "bindings": [

@@ -1,0 +1,281 @@
+// public/compartido/reglas.js — ÚNICA fuente de verdad de roles, armas y clases.
+// La importan el servidor (src/config.js) y el cliente (js/arranque.js la descarga desde el Worker).
+// Para agregar un arma nueva alcanza con sumar una entrada en CATALOGO_ARMAS (y opcionalmente sus modelos .gltf).
+// IMPORTANTE: este archivo no puede importar nada; tiene que funcionar igual en el navegador y en Cloudflare.
+
+// === INICIO: Roles y bandos ===
+
+// Abrimos el contenedor objeto ROLES con todos los roles válidos del juego
+export const ROLES = {
+  HUMAN: "human",
+  ZOMBIE: "zombie",
+  NEMESIS: "nemesis",
+  SURVIVOR: "survivor",
+  SPECTATOR: "spectator"
+}; // Cerramos el contenedor objeto ROLES
+
+// Abrimos el contenedor objeto STATS_BASE_POR_ROL con multiplicadores físicos y reglas de combate de cada rol
+export const STATS_BASE_POR_ROL = {
+  // Abrimos contenedor objeto de stats base para Humano común
+  human: {
+    team: "humans",
+    speedMult: 1.0,
+    gravityMult: 1.0,
+    knockbackMult: 1.0,
+    damageMult: 1.0,
+    clawRange: 0,
+    clawDamage: 0,
+    canInfect: false,
+    ignoreArmor: false,
+    hasWeapon: true
+  }, // Cerramos contenedor objeto human
+
+  // Abrimos contenedor objeto de stats base para Zombie común
+  zombie: {
+    team: "zombies",
+    speedMult: 1.05,
+    gravityMult: 0.92,
+    knockbackMult: 1.0,
+    damageMult: 1.0,
+    clawRange: 3.5,
+    clawDamage: 0,
+    canInfect: true,
+    ignoreArmor: false,
+    hasWeapon: false
+  }, // Cerramos contenedor objeto zombie
+
+  // Abrimos contenedor objeto de stats base para Nemesis (rápido, poca gravedad, tanque y mata de golpe)
+  nemesis: {
+    team: "zombies",
+    speedMult: 1.25,
+    gravityMult: 0.60,
+    knockbackMult: 0.25,
+    damageMult: 1.0,
+    baseHp: 4000,
+    hpPerHuman: 500,
+    clawRange: 3.8,
+    clawDamage: 250,
+    canInfect: false,
+    ignoreArmor: true,
+    hasWeapon: false,
+    modelId: "zombie_sourceout"
+  }, // Cerramos contenedor objeto nemesis
+
+  // Abrimos contenedor objeto de stats base para Survivor (inmune a infección, arma potenciada)
+  survivor: {
+    team: "humans",
+    speedMult: 1.15,
+    gravityMult: 0.90,
+    knockbackMult: 0.70,
+    damageMult: 1.6,
+    baseHp: 600,
+    clawRange: 0,
+    clawDamage: 0,
+    canInfect: false,
+    ignoreArmor: false,
+    hasWeapon: true
+  }, // Cerramos contenedor objeto survivor
+
+  // Abrimos contenedor objeto de stats base para Espectador
+  spectator: {
+    team: "spectator",
+    speedMult: 1.0,
+    gravityMult: 1.0,
+    knockbackMult: 0,
+    damageMult: 0,
+    clawRange: 0,
+    clawDamage: 0,
+    canInfect: false,
+    ignoreArmor: false,
+    hasWeapon: false
+  } // Cerramos contenedor objeto spectator
+}; // Cerramos el contenedor objeto STATS_BASE_POR_ROL
+
+// Abrimos la función auxiliar que indica si un rol pertenece al bando Zombie (zombie o nemesis)
+export function esRolZombie(rol) {
+  return rol === "zombie" || rol === "nemesis";
+} // Cerramos la función auxiliar esRolZombie
+
+// Abrimos la función auxiliar que indica si un rol pertenece al bando Humano (human o survivor)
+export function esRolHumano(rol) {
+  return rol === "human" || rol === "survivor";
+} // Cerramos la función auxiliar esRolHumano
+
+// === FIN: Roles y bandos ===
+
+// === INICIO: Catálogo de armas ===
+
+// Abrimos el contenedor array con los slots válidos que puede llevar un Humano simultáneamente
+export const SLOTS_ARMAS_VALIDOS = ["primary", "secondary", "melee", "grenade"];
+// Cerramos el contenedor array SLOTS_ARMAS_VALIDOS
+
+// Abrimos el contenedor objeto con el nombre visible de cada slot (para menús)
+export const ETIQUETAS_SLOT = {
+  primary: "PRIMARIA",
+  secondary: "SECUNDARIA",
+  melee: "CUERPO A CUERPO",
+  grenade: "GRANADA"
+}; // Cerramos el contenedor objeto ETIQUETAS_SLOT
+
+// Abrimos el contenedor objeto CATALOGO_ARMAS: balística (servidor) + manejo y visual (cliente) de cada arma.
+// Campos:
+//   damage / headshotDamage ... daño validado por el servidor
+//   magSize / resMax .......... cargador y reserva
+//   fireRate .................. segundos entre disparos
+//   reloadTime ................ segundos de recarga
+//   auto ...................... true = automática, false = semiautomática
+//   recoilMult ................ multiplicador de retroceso en primera persona
+//   familiaAnim ............... set de animaciones del modelo de jugador ("carbine", "onehanded", ...)
+//   modelos ................... rutas .gltf opcionales { v: primera persona, p: tercera persona }; sin modelos usa el rifle procedural
+//   minLevel .................. nivel mínimo para elegirla en el menú
+export const CATALOGO_ARMAS = {
+  // Abrimos el contenedor objeto del rifle inicial MK-7 Carbine (slot primario, modelo procedural)
+  mk7_carbine: {
+    id: "mk7_carbine",
+    nombre: "MK-7 CARBINE",
+    slot: "primary",
+    familiaAnim: "carbine",
+    damage: 45,
+    headshotDamage: 95,
+    magSize: 30,
+    resMax: 180,
+    fireRate: 0.082,
+    reloadTime: 2.3,
+    auto: true,
+    recoilMult: 1.0,
+    calibre: "AUTO · 5.56",
+    minLevel: 1
+  }, // Cerramos el contenedor objeto mk7_carbine
+
+  // Abrimos el contenedor objeto del rifle tirador MK-9 (slot primario, usa el modelo procedural del MK-7)
+  mk9_marksman: {
+    id: "mk9_marksman",
+    nombre: "MK-9 MARKSMAN",
+    slot: "primary",
+    familiaAnim: "carbine",
+    damage: 80,
+    headshotDamage: 190,
+    magSize: 15,
+    resMax: 90,
+    fireRate: 0.2,
+    reloadTime: 2.6,
+    auto: false,
+    recoilMult: 1.4,
+    calibre: "SEMI · 7.62",
+    minLevel: 3
+  }, // Cerramos el contenedor objeto mk9_marksman
+
+  // Abrimos el contenedor objeto de la pistola Desert Eagle (slot secundario, modelos .gltf de CS 1.6)
+  deagle: {
+    id: "deagle",
+    nombre: "DESERT EAGLE",
+    slot: "secondary",
+    familiaAnim: "onehanded",
+    damage: 65,
+    headshotDamage: 155,
+    magSize: 7,
+    resMax: 35,
+    fireRate: 0.225,
+    reloadTime: 2.2,
+    auto: false,
+    recoilMult: 1.75,
+    calibre: "SEMI · .50 AE",
+    // Abrimos contenedor objeto modelos con las rutas .gltf de primera y tercera persona
+    modelos: {
+      v: "models/armas/v_deagleout.gltf",
+      p: "models/armas/p_deagleout.gltf"
+    }, // Cerramos contenedor objeto modelos
+    minLevel: 1
+  } // Cerramos el contenedor objeto deagle
+}; // Cerramos el contenedor objeto CATALOGO_ARMAS
+
+// === FIN: Catálogo de armas ===
+
+// === INICIO: Clases de Humanos y Zombies ===
+
+// Abrimos el contenedor objeto CLASES_HUMANOS
+export const CLASES_HUMANOS = {
+  // Abrimos el contenedor objeto de la clase humana por defecto
+  humano_clasico: {
+    id: "humano_clasico",
+    nombre: "Soldado Clásico",
+    modelId: "Humano1out",
+    hp: 100,
+    speedMult: 1.0,
+    gravityMult: 1.0,
+    minLevel: 1
+  } // Cerramos el contenedor objeto humano_clasico
+}; // Cerramos el contenedor objeto CLASES_HUMANOS
+
+// Abrimos el contenedor objeto CLASES_ZOMBIES
+export const CLASES_ZOMBIES = {
+  // Abrimos el contenedor objeto de la clase zombie por defecto
+  zombie_clasico: {
+    id: "zombie_clasico",
+    nombre: "Zombie Clásico",
+    modelId: "zombie_sourceout",
+    firstZombieHp: 2000,
+    infectedHp: 1000,
+    clawRange: 3.5,
+    speedMult: 1.0,
+    gravityMult: 1.0,
+    knockbackMult: 1.0,
+    minLevel: 1
+  } // Cerramos el contenedor objeto zombie_clasico
+}; // Cerramos el contenedor objeto CLASES_ZOMBIES
+
+// === FIN: Clases de Humanos y Zombies ===
+
+// === INICIO: Valores por defecto y funciones auxiliares ===
+
+// Identificadores por defecto usados como respaldo seguro al ingresar por primera vez
+export const ARMA_DEFAULT_ID = "mk7_carbine";
+export const CLASE_HUMANO_DEFAULT_ID = "humano_clasico";
+export const CLASE_ZOMBIE_DEFAULT_ID = "zombie_clasico";
+
+// Abrimos la función auxiliar que devuelve la configuración de un arma válida del catálogo
+export function obtenerArma(armaId) {
+  return CATALOGO_ARMAS[armaId] || CATALOGO_ARMAS[ARMA_DEFAULT_ID];
+} // Cerramos la función auxiliar obtenerArma
+
+// Abrimos la función auxiliar que devuelve la configuración de una clase humana válida del catálogo
+export function obtenerClaseHumana(claseId) {
+  return CLASES_HUMANOS[claseId] || CLASES_HUMANOS[CLASE_HUMANO_DEFAULT_ID];
+} // Cerramos la función auxiliar obtenerClaseHumana
+
+// Abrimos la función auxiliar que devuelve la configuración de una clase zombie válida del catálogo
+export function obtenerClaseZombie(claseId) {
+  return CLASES_ZOMBIES[claseId] || CLASES_ZOMBIES[CLASE_ZOMBIE_DEFAULT_ID];
+} // Cerramos la función auxiliar obtenerClaseZombie
+
+// Abrimos la función auxiliar que crea el equipamiento inicial por slots para un jugador nuevo
+export function crearLoadoutInicial() {
+  // Abrimos el contenedor objeto loadout con un espacio por cada slot disponible
+  const loadout = {
+    primary: ARMA_DEFAULT_ID,
+    secondary: "deagle",
+    melee: null,
+    grenade: null
+  }; // Cerramos el contenedor objeto loadout
+  return loadout;
+} // Cerramos la función auxiliar crearLoadoutInicial
+
+// Abrimos la función auxiliar que elige qué arma queda en mano al revivir
+export function obtenerArmaActivaDeLoadout(loadout) {
+  // Abrimos condicional: si el loadout no existe, devolvemos el arma por defecto
+  if (!loadout) {
+    return ARMA_DEFAULT_ID;
+  } // Cerramos condicional de loadout inexistente
+
+  // Abrimos bucle sobre los slots en orden de prioridad para devolver la primera arma válida equipada
+  for (const slot of SLOTS_ARMAS_VALIDOS) {
+    const armaId = loadout[slot];
+    if (armaId && CATALOGO_ARMAS[armaId]) {
+      return armaId;
+    } // Cerramos condicional de arma válida en slot
+  } // Cerramos bucle de prioridad de slots
+
+  return ARMA_DEFAULT_ID;
+} // Cerramos la función auxiliar obtenerArmaActivaDeLoadout
+
+// === FIN: Valores por defecto y funciones auxiliares ===

@@ -74,6 +74,7 @@ export class ZombieRoom extends DurableObject {
       humanModel: player.humanModel,
       zombieClass: player.zombieClass,
       zombieModel: player.zombieModel,
+      flashlight: Boolean(player.flashlight),
       level: player.level
     }; // Cerramos el contenedor objeto datosPublicos
     return datosPublicos;
@@ -98,6 +99,8 @@ export class ZombieRoom extends DurableObject {
     player.alive = nuevoRol !== ROLES.SPECTATOR;
     player.crouch = false;
     player.respawnAt = 0;
+    // Los Humanos arrancan con la linterna prendida (igual que el cliente); el resto la tiene apagada
+    player.flashlight = esRolHumano(nuevoRol);
 
     const statsCalculadas = calcularStatsJugador(player, opciones);
     player.stats = statsCalculadas;
@@ -652,6 +655,7 @@ export class ZombieRoom extends DurableObject {
       yaw: 0,
       pitch: 0,
       crouch: false,
+      flashlight: false,
       dirtyMove: false,
       role: rolInicial,
       alive: rolInicial !== ROLES.SPECTATOR,
@@ -779,6 +783,26 @@ export class ZombieRoom extends DurableObject {
           player.dirtyMove = true;
           return;
         } // Cerramos condicional 'move'
+
+        // Abrimos condicional 'flashlight': un Humano vivo prendió o apagó la linterna (tecla F)
+        if (msg.type === "flashlight") {
+          // Abrimos condicional: solo el bando Humano vivo puede usar linterna
+          if (esRolHumano(player.role) && player.alive) {
+            const encendida = Boolean(msg.on);
+            // Abrimos condicional: reenviamos solo si cambió de verdad (evita spam si alguien aprieta F muchas veces)
+            if (player.flashlight !== encendida) {
+              player.flashlight = encendida;
+              // Abrimos el contenedor objeto paqueteLinterna para que el resto vea el haz de luz
+              const paqueteLinterna = {
+                type: "flashlight",
+                id: player.id,
+                on: encendida
+              }; // Cerramos el contenedor objeto paqueteLinterna
+              this.broadcast(paqueteLinterna, server);
+            } // Cerramos condicional de cambio real de linterna
+          } // Cerramos condicional de bando Humano vivo
+          return;
+        } // Cerramos condicional 'flashlight'
 
         // Abrimos condicional 'select_weapon': permite elegir cualquier arma desbloqueada del catálogo para su slot
         if (msg.type === "select_weapon") {
@@ -1200,11 +1224,43 @@ export class ZombieRoom extends DurableObject {
   } // Cerramos el método broadcast
 } // Cerramos la clase DurableObject ZombieRoom
 
+// Abrimos el contenedor objeto con las cabeceras CORS para que el cliente (alojado en otro dominio) pueda importar las reglas
+const CABECERAS_CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Headers": "*"
+}; // Cerramos el contenedor objeto CABECERAS_CORS
+
 // Abrimos el objeto default exportado con el manejador fetch principal del Worker
 export default {
-  // Abrimos la función fetch principal que enruta cada conexión a la sala Durable Object correspondiente
+  // Abrimos la función fetch principal: sirve el archivo compartido y enruta los WebSocket a la sala
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    // Abrimos condicional: /compartido/* se sirve desde la carpeta public con CORS (lo importa el cliente)
+    if (url.pathname.startsWith("/compartido/")) {
+      // Abrimos condicional: respondemos la consulta previa CORS del navegador
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: CABECERAS_CORS });
+      } // Cerramos condicional de consulta previa CORS
+
+      const respuestaArchivo = await env.ASSETS.fetch(request);
+      const cabeceras = new Headers(respuestaArchivo.headers);
+      // Abrimos bucle para sumar cada cabecera CORS a la respuesta
+      for (const [clave, valor] of Object.entries(CABECERAS_CORS)) {
+        cabeceras.set(clave, valor);
+      } // Cerramos bucle de cabeceras CORS
+      cabeceras.set("Content-Type", "text/javascript; charset=utf-8");
+      // Evitamos que el navegador use una versión vieja de las reglas después de un deploy
+      cabeceras.set("Cache-Control", "no-cache");
+      return new Response(respuestaArchivo.body, { status: respuestaArchivo.status, headers: cabeceras });
+    } // Cerramos condicional de archivos compartidos
+
+    // Abrimos condicional: cualquier pedido que no sea WebSocket se intenta servir como archivo estático de public/
+    if (request.headers.get("Upgrade") !== "websocket") {
+      return env.ASSETS.fetch(request);
+    } // Cerramos condicional de archivos estáticos
+
     const roomName = url.searchParams.get("room") || "principal";
     const id = env.ZOMBIE_ROOM.idFromName(roomName);
     const room = env.ZOMBIE_ROOM.get(id);
