@@ -127,6 +127,8 @@ export const ETIQUETAS_SLOT = {
 //   recoilMult ................ multiplicador de retroceso en primera persona
 //   familiaAnim ............... set de animaciones del modelo de jugador ("carbine", "onehanded", ...)
 //   modelos ................... rutas .gltf { v: primera persona, p: tercera persona }
+//   sonidos ................... .wav por evento (se elige uno al azar): disparo, sacarCargador, meterCargador, cerrojo
+//                               los que falten usan el sonido sintetizado del juego
 //   minLevel .................. nivel mínimo para elegirla en el menú
 export const CATALOGO_ARMAS = {
   // Abrimos el contenedor objeto del AK-47 (slot primario, modelos .gltf de CS 1.6)
@@ -149,6 +151,13 @@ export const CATALOGO_ARMAS = {
       v: "models/armas/v_ak47out.gltf",
       p: "models/armas/p_ak47out.gltf"
     }, // Cerramos contenedor objeto modelos
+    // Abrimos contenedor objeto sonidos del AK-47 (CS 1.6)
+    sonidos: {
+      disparo: ["sounds/armas/ak47-1.wav", "sounds/armas/ak47-2.wav"],
+      sacarCargador: ["sounds/armas/ak47_clipout.wav"],
+      meterCargador: ["sounds/armas/ak47_clipin.wav"],
+      cerrojo: ["sounds/armas/ak47_boltpull.wav"]
+    }, // Cerramos contenedor objeto sonidos
     minLevel: 1
   }, // Cerramos el contenedor objeto ak47
 
@@ -172,6 +181,10 @@ export const CATALOGO_ARMAS = {
       v: "models/armas/v_deagleout.gltf",
       p: "models/armas/p_deagleout.gltf"
     }, // Cerramos contenedor objeto modelos
+    // Abrimos contenedor objeto sonidos de la Desert Eagle (la recarga usa el sonido sintetizado)
+    sonidos: {
+      disparo: ["sounds/armas/deagle-1.wav", "sounds/armas/deagle-2.wav"]
+    }, // Cerramos contenedor objeto sonidos
     minLevel: 1
   } // Cerramos el contenedor objeto deagle
 }; // Cerramos el contenedor objeto CATALOGO_ARMAS
