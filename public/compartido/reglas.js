@@ -126,44 +126,31 @@ export const ETIQUETAS_SLOT = {
 //   auto ...................... true = automática, false = semiautomática
 //   recoilMult ................ multiplicador de retroceso en primera persona
 //   familiaAnim ............... set de animaciones del modelo de jugador ("carbine", "onehanded", ...)
-//   modelos ................... rutas .gltf opcionales { v: primera persona, p: tercera persona }; sin modelos usa el rifle procedural
+//   modelos ................... rutas .gltf { v: primera persona, p: tercera persona }
 //   minLevel .................. nivel mínimo para elegirla en el menú
 export const CATALOGO_ARMAS = {
-  // Abrimos el contenedor objeto del rifle inicial MK-7 Carbine (slot primario, modelo procedural)
-  mk7_carbine: {
-    id: "mk7_carbine",
-    nombre: "MK-7 CARBINE",
+  // Abrimos el contenedor objeto del AK-47 (slot primario, modelos .gltf de CS 1.6)
+  ak47: {
+    id: "ak47",
+    nombre: "AK-47",
     slot: "primary",
-    familiaAnim: "carbine",
-    damage: 45,
-    headshotDamage: 95,
+    familiaAnim: "ak47",
+    damage: 48,
+    headshotDamage: 110,
     magSize: 30,
-    resMax: 180,
-    fireRate: 0.082,
-    reloadTime: 2.3,
-    auto: true,
-    recoilMult: 1.0,
-    calibre: "AUTO · 5.56",
-    minLevel: 1
-  }, // Cerramos el contenedor objeto mk7_carbine
-
-  // Abrimos el contenedor objeto del rifle tirador MK-9 (slot primario, usa el modelo procedural del MK-7)
-  mk9_marksman: {
-    id: "mk9_marksman",
-    nombre: "MK-9 MARKSMAN",
-    slot: "primary",
-    familiaAnim: "carbine",
-    damage: 80,
-    headshotDamage: 190,
-    magSize: 15,
     resMax: 90,
-    fireRate: 0.2,
-    reloadTime: 2.6,
-    auto: false,
-    recoilMult: 1.4,
-    calibre: "SEMI · 7.62",
-    minLevel: 3
-  }, // Cerramos el contenedor objeto mk9_marksman
+    fireRate: 0.0955,
+    reloadTime: 2.45,
+    auto: true,
+    recoilMult: 1.25,
+    calibre: "AUTO · 7.62",
+    // Abrimos contenedor objeto modelos con las rutas .gltf de primera y tercera persona
+    modelos: {
+      v: "models/armas/v_ak47out.gltf",
+      p: "models/armas/p_ak47out.gltf"
+    }, // Cerramos contenedor objeto modelos
+    minLevel: 1
+  }, // Cerramos el contenedor objeto ak47
 
   // Abrimos el contenedor objeto de la pistola Desert Eagle (slot secundario, modelos .gltf de CS 1.6)
   deagle: {
@@ -237,7 +224,7 @@ export const CLASES_ZOMBIES = {
 // === INICIO: Valores por defecto y funciones auxiliares ===
 
 // Identificadores por defecto usados como respaldo seguro al ingresar por primera vez
-export const ARMA_DEFAULT_ID = "mk7_carbine";
+export const ARMA_DEFAULT_ID = "ak47";
 export const CLASE_HUMANO_DEFAULT_ID = "humano_clasico";
 export const CLASE_ZOMBIE_DEFAULT_ID = "zombie_clasico";
 
