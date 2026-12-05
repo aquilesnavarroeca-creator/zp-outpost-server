@@ -35,6 +35,7 @@ export class ZombieRoom extends DurableObject {
     this.forcedNextMode = null;
     this.roundTimer = 0;
     this.loopId = null;
+    this.snapshotLoopId = null;
   } // Cerramos el constructor de la sala
 
   // Abrimos el método auxiliar que busca un jugador conectado por su ID numérico
@@ -265,33 +266,119 @@ export class ZombieRoom extends DurableObject {
     } // Cerramos bucle de revisión de respawns
   } // Cerramos el método procesarRespawnsPendientes
 
-  // Abrimos el método que reinicia de forma limpia el intervalo de 1 segundo de la sala
+ // Abrimos el método que inicia el intervalo de 1 segundo de la sala y el bucle de snapshots a 20 Hz
   iniciarRelojSala() {
-    // Abrimos condicional: limpiamos cualquier intervalo previo para evitar duplicados
-    if (this.loopId) {
-      clearInterval(this.loopId);
-      this.loopId = null;
-    } // Cerramos condicional de limpieza de loopId
+    // Abrimos condicional: creamos el reloj de ronda solo si no estaba corriendo (evita reiniciar el segundo al entrar alguien)
+    if (!this.loopId) {
+      // Abrimos el temporizador setInterval que ejecuta tickRonda cada 1 segundo con protección try/catch
+      this.loopId = setInterval(() => {
+        // Abrimos bloque try para que cualquier error quede registrado en `wrangler tail`
+        try {
+          this.tickRonda();
+        } catch (e) {
+          console.error("[TICK ERROR]", (e && e.stack) || e);
+        } // Cerramos bloque try/catch del tick de ronda
+      }, 1000); // Cerramos el temporizador setInterval de la sala
+    } // Cerramos condicional de creación de loopId
 
-    // Abrimos el temporizador setInterval que ejecuta tickRonda cada 1 segundo con protección try/catch
-    this.loopId = setInterval(() => {
-      // Abrimos bloque try para que cualquier error quede registrado en `wrangler tail`
-      try {
-        this.tickRonda();
-      } catch (e) {
-        console.error("[TICK ERROR]", (e && e.stack) || e);
-      } // Cerramos bloque try/catch del tick de ronda
-    }, 1000); // Cerramos el temporizador setInterval de la sala
+    // Aseguramos que el bucle de snapshots de movimiento a 20 Hz también esté activo
+    this.iniciarTickSnapshots();
   } // Cerramos el método iniciarRelojSala
 
-  // Abrimos el método que detiene el reloj cuando la sala queda vacía
+  // Abrimos el método que inicia el temporizador de snapshots cada 50 ms (20 Hz)
+  iniciarTickSnapshots() {
+    // Abrimos condicional: evitamos duplicar el temporizador si ya está activo
+    if (this.snapshotLoopId) {
+      return;
+    } // Cerramos condicional de verificación de snapshotLoopId
+
+    // Abrimos el temporizador setInterval de 50 ms que agrupa todos los movimientos en un único paquete
+    this.snapshotLoopId = setInterval(() => {
+      // Abrimos bloque try para proteger el bucle de snapshots ante cualquier error inesperado
+      try {
+        this.emitirSnapshotMovimientos();
+      } catch (e) {
+        console.error("[SNAPSHOT ERROR]", (e && e.stack) || e);
+      } // Cerramos bloque try/catch de emitirSnapshotMovimientos
+    }, 50); // Cerramos el temporizador setInterval de snapshots
+  } // Cerramos el método iniciarTickSnapshots
+
+  // Abrimos el método que junta en un solo paquete a todos los jugadores que se movieron en este tick
+  emitirSnapshotMovimientos() {
+    // Abrimos condicional: si la sala quedó vacía, detenemos el temporizador para permitir hibernación
+    if (this.players.size === 0) {
+      this.detenerTickSnapshots();
+      return;
+    } // Cerramos condicional de sala vacía
+
+    // Abrimos el contenedor array listaMovimientos para acumular solo a quienes cambiaron en este tick
+    const listaMovimientos = []; // Cerramos el contenedor array listaMovimientos
+    let socketUnicoMovido = null;
+
+    // Abrimos bucle sobre las entradas [socket, jugador] de la sala
+    for (const [socket, jugador] of this.players.entries()) {
+      // Abrimos condicional: descartamos a quienes no tienen movimiento pendiente
+      if (!jugador.dirtyMove) {
+        continue;
+      } // Cerramos condicional de jugador sin cambios
+
+      // Limpiamos la bandera para no reenviarlo en el próximo tick si queda quieto
+      jugador.dirtyMove = false;
+
+      // Abrimos condicional: solo incluimos jugadores vivos y fuera del modo espectador
+      if (!jugador.alive || jugador.role === ROLES.SPECTATOR) {
+        continue;
+      } // Cerramos condicional de estado vivo del jugador
+
+      // Abrimos el contenedor objeto con el estado compacto del jugador para el snapshot
+      listaMovimientos.push({
+        id: jugador.id,
+        x: jugador.x,
+        y: jugador.y,
+        z: jugador.z,
+        yaw: jugador.yaw,
+        pitch: jugador.pitch,
+        crouch: jugador.crouch
+      }); // Cerramos el contenedor objeto de jugador en snapshot
+
+      // Guardamos el socket por si fue el único jugador que se movió en este tick (evita eco innecesario)
+      socketUnicoMovido = socket;
+    } // Cerramos bucle de recolección de movimientos
+
+    // Abrimos condicional: si nadie se movió o hay solo 1 jugador en la sala, no emitimos nada
+    if (listaMovimientos.length === 0 || this.players.size < 2) {
+      return;
+    } // Cerramos condicional de snapshot vacío o sala individual
+
+    // Abrimos el contenedor objeto paqueteSnapshot
+    const paqueteSnapshot = {
+      type: "snapshot",
+      players: listaMovimientos
+    }; // Cerramos el contenedor objeto paqueteSnapshot
+
+    // Si solo se movió 1 jugador lo excluimos del broadcast; si se movieron 2 o más enviamos 1 paquete a cada uno
+    const excluirSocket = listaMovimientos.length === 1 ? socketUnicoMovido : null;
+    this.broadcast(paqueteSnapshot, excluirSocket);
+  } // Cerramos el método emitirSnapshotMovimientos
+
+  // Abrimos el método que detiene el temporizador de snapshots
+  detenerTickSnapshots() {
+    // Abrimos condicional: limpiamos snapshotLoopId si estaba activo
+    if (this.snapshotLoopId) {
+      clearInterval(this.snapshotLoopId);
+      this.snapshotLoopId = null;
+    } // Cerramos condicional de detención de snapshotLoopId
+  } // Cerramos el método detenerTickSnapshots
+
+  // Abrimos el método que detiene ambos relojes cuando la sala queda vacía
   detenerRelojSala() {
-    // Abrimos condicional: si el intervalo estaba corriendo, lo detenemos
+    // Abrimos condicional: si el intervalo de ronda estaba corriendo, lo detenemos
     if (this.loopId) {
       clearInterval(this.loopId);
       this.loopId = null;
     } // Cerramos condicional de detención de loopId
 
+    this.detenerTickSnapshots();
     this.roundState = "WAITING";
     this.roundTimer = 0;
   } // Cerramos el método detenerRelojSala
@@ -565,6 +652,7 @@ export class ZombieRoom extends DurableObject {
       yaw: 0,
       pitch: 0,
       crouch: false,
+      dirtyMove: false,
       role: rolInicial,
       alive: rolInicial !== ROLES.SPECTATOR,
       hp: claseHumanaInicial.hp,
@@ -668,28 +756,27 @@ export class ZombieRoom extends DurableObject {
           return;
         } // Cerramos condicional 'force_mode'
 
-        // Abrimos condicional 'move': actualización de posición, mirada y estado agachado del jugador vivo
+      // Abrimos condicional 'move': guardamos posición/mirada y marcamos dirtyMove para el próximo snapshot (20 Hz)
         if (msg.type === "move" && player.alive && player.role !== ROLES.SPECTATOR) {
-          player.x = msg.x;
-          player.y = msg.y;
-          player.z = msg.z;
-          player.yaw = msg.yaw;
-          player.pitch = msg.pitch;
+          const nx = Number(msg.x);
+          const ny = Number(msg.y);
+          const nz = Number(msg.z);
+          const nyaw = Number(msg.yaw);
+          const npitch = Number(msg.pitch);
+
+          // Abrimos condicional: ignoramos paquetes con coordenadas inválidas o NaN
+          if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nz)) {
+            return;
+          } // Cerramos condicional de validación numérica de move
+
+          player.x = nx;
+          player.y = ny;
+          player.z = nz;
+          player.yaw = Number.isFinite(nyaw) ? nyaw : 0;
+          player.pitch = Number.isFinite(npitch) ? npitch : 0;
           player.crouch = Boolean(msg.crouch);
-
-          // Abrimos el contenedor objeto paqueteMove para reenviar al resto de la sala
-          const paqueteMove = {
-            type: "move",
-            id: player.id,
-            x: player.x,
-            y: player.y,
-            z: player.z,
-            yaw: player.yaw,
-            pitch: player.pitch,
-            crouch: player.crouch
-          }; // Cerramos el contenedor objeto paqueteMove
-
-          this.broadcast(paqueteMove, server);
+          // Marcamos el jugador como modificado para incluirlo en el próximo tick de snapshot (sin broadcast inmediato)
+          player.dirtyMove = true;
           return;
         } // Cerramos condicional 'move'
 
