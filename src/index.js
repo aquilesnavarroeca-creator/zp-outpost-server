@@ -106,6 +106,9 @@ export class ZombieRoom extends DurableObject {
   aplicarRolJugador(player, nuevoRol, opciones = {}) {
     // Marcamos si es el primer zombie de la ronda (los bots no lo dejan AFK: sin él la ronda no arranca)
     player.esPrimerZombie = Boolean(opciones.isFirstZombie) && esRolZombie(nuevoRol);
+    // Al cambiar de rol (infectado, revivido, nueva ronda) no arrastra ataques ni heridas de antes
+    player.ultimoHeridoEn = 0;
+    player.ultimoAtaqueEn = 0;
     // Abrimos condicional: aplicamos la clase pendiente al cambiar de rol, revivir o iniciar ronda
     if (esRolHumano(nuevoRol) && player.nextHumanClass) {
       const clasePendienteH = obtenerClaseHumana(player.nextHumanClass);
@@ -724,7 +727,13 @@ export class ZombieRoom extends DurableObject {
 
     this.broadcast(paqueteDanio);
     // Si la víctima es un bot, la bala lo empuja hacia atrás como a un zombie de verdad
-    this.bots.empujar(victima, Number(msg.dx) || 0, Number(msg.dz) || 0);
+    // Abrimos el contenedor objeto con lo que define la fuerza del empuje (arma, distancia y si fue a la cabeza)
+    const datosEmpuje = {
+      danioArma: armaAtacante.damage || 48,
+      distanciaMundo: Math.hypot(player.x - victima.x, player.y - victima.y, player.z - victima.z),
+      cabeza: esCabeza
+    }; // Cerramos el contenedor objeto datosEmpuje
+    this.bots.empujar(victima, Number(msg.dx) || 0, Number(msg.dz) || 0, datosEmpuje);
     this.bots.alSerHerido(victima, player);
 
     player.comboDamage += danio;

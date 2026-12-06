@@ -49,7 +49,7 @@ export const STATS_BASE_POR_ROL = {
     team: "zombies",
     speedMult: 1.25,
     gravityMult: 0.60,
-    knockbackMult: 0.25,
+    knockbackMult: 0.05, // prácticamente no lo empujan las balas (antes 0.25)
     damageMult: 1.0,
     baseHp: 4000,
     hpPerHuman: 500,

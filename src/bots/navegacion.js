@@ -471,6 +471,43 @@ export function crearNavegacionBots(datosMapa) {
   for (const b of bunkers) for (const n of b.nodos) nodosDeBunker.add(n);
   const enBunker = (n) => nodosDeBunker.has(n);
 
-  return { escala, esSalto, carreraDe, pisoPrincipal, col, seVen, nodoCercano, nodosCerca, enBunker,
+  // A qué bunker pertenece cada punto (-1 si a ninguno)
+  const bunkerDeNodo = new Int16Array(cantidad).fill(-1);
+  bunkers.forEach((b, i) => { for (const n of b.nodos) bunkerDeNodo[n] = i; });
+  const bunkerDe = (n) => (n >= 0 && n < cantidad ? bunkerDeNodo[n] : -1);
+
+  // Entradas de cada bunker: tramos que llegan desde afuera a un punto del bunker, agrupados por cercanía
+  // (dos tramos a menos de 96 u son la misma entrada). Cada entrada guarda el punto de afuera más central.
+  // Abrimos bucle por bunker
+  bunkers.forEach((b, i) => {
+    const pares = [];
+    // Abrimos bucle: tramos que entran al bunker desde un punto que no es suyo
+    for (const v of b.nodos) {
+      for (let k = entradasOffsets[v]; k < entradasOffsets[v + 1]; k++) {
+        const n = entradasOrigen[k];
+        if (bunkerDeNodo[n] !== i) pares.push({ afuera: n, adentro: v });
+      }
+    } // Cerramos bucle de tramos de entrada
+    const grupos = [];
+    // Abrimos bucle: agrupamos los tramos por cercanía
+    for (const par of pares) {
+      const q = punto(par.adentro);
+      let grupo = grupos.find((g) => Math.hypot(g.x - q[0], g.y - q[1], g.z - q[2]) < 96);
+      if (!grupo) { grupo = { x: q[0], y: q[1], z: q[2], pares: [] }; grupos.push(grupo); }
+      grupo.pares.push(par);
+    } // Cerramos bucle de agrupado
+    // Abrimos el contenedor array con una entrada por grupo: su punto de afuera más cercano al centro del grupo
+    b.listaEntradas = grupos.map((g) => {
+      const cx = g.pares.reduce((t, x) => t + punto(x.adentro)[0], 0) / g.pares.length;
+      const cy = g.pares.reduce((t, x) => t + punto(x.adentro)[1], 0) / g.pares.length;
+      const mejor = g.pares.slice().sort((x, y) => {
+        const a = punto(x.afuera), c = punto(y.afuera);
+        return Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(c[0] - cx, c[1] - cy);
+      })[0];
+      return { afuera: mejor.afuera, adentro: mejor.adentro, centro: [cx, cy, punto(mejor.adentro)[2]] };
+    }); // Cerramos el contenedor array listaEntradas
+  }); // Cerramos bucle por bunker
+
+  return { escala, esSalto, carreraDe, pisoPrincipal, col, seVen, nodoCercano, nodosCerca, enBunker, bunkerDe,
     crearBusqueda, avanzarBusqueda, crearCampo, avanzarCampo, caminoDesdeCampo, liberarCampo, buscarCamino, tipoTramo, punto, centroNodo, esAgachado, cantidad, spawns, bunkers, aMundo, desdeMundo };
 } // Cerramos la función crearNavegacionBots
