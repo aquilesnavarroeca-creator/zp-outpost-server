@@ -721,6 +721,7 @@ export class ZombieRoom extends DurableObject {
     this.broadcast(paqueteDanio);
     // Si la víctima es un bot, la bala lo empuja hacia atrás como a un zombie de verdad
     this.bots.empujar(victima, Number(msg.dx) || 0, Number(msg.dz) || 0);
+    this.bots.alSerHerido(victima, player);
 
     player.comboDamage += danio;
     player.comboHits++;
@@ -1176,6 +1177,8 @@ export class ZombieRoom extends DurableObject {
             }; // Cerramos el contenedor objeto paqueteDisparoVisual
 
             this.broadcast(paqueteDisparoVisual, server);
+            // Los bots zombies oyen los disparos (así encuentran a quien se esconde, sin ver a través de las paredes)
+            this.bots.oirDisparo(player);
           } // Cerramos condicional de validación de rol con arma
           return;
         } // Cerramos condicional 'weapon_fire'

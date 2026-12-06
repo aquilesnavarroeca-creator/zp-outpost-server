@@ -50,8 +50,33 @@ export function crearNavegacionBots(datosMapa) {
     return contenido === -2 || contenido === -6;
   } // Cerramos función puntoSolido
 
-  // Abrimos función: línea de visión entre dos puntos (muestreamos cada 6 unidades)
+  // Cajas de las paredes que son entidades (func_wall): también tapan la vista
+  const cajasVista = [];
+  for (const ent of c.entidades || []) {
+    if (ent.classname !== "func_wall") continue;
+    const m = /^\*(\d+)$/.exec(ent.model || "");
+    const modelo = m && c.modelos[Number(m[1])];
+    if (!modelo) continue;
+    const origen = (ent.origin || "0 0 0").split(/\s+/).map(Number);
+    cajasVista.push({ min: modelo.min.map((v, k) => v + origen[k]), max: modelo.max.map((v, k) => v + origen[k]) });
+  }
+  // Abrimos función: ¿el segmento cruza la caja? (método de las franjas)
+  function cruzaCaja(a, b, caja) {
+    let t0 = 0, t1 = 1;
+    for (let k = 0; k < 3; k++) {
+      const d = b[k] - a[k];
+      if (Math.abs(d) < 1e-6) { if (a[k] < caja.min[k] || a[k] > caja.max[k]) return false; continue; }
+      let ta = (caja.min[k] - a[k]) / d, tb = (caja.max[k] - a[k]) / d;
+      if (ta > tb) [ta, tb] = [tb, ta];
+      t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+      if (t0 > t1) return false;
+    }
+    return true;
+  } // Cerramos función cruzaCaja
+
+  // Abrimos función: línea de visión entre dos puntos (muestreamos cada 6 unidades + paredes que son entidades)
   function seVen(a, b) {
+    for (const caja of cajasVista) if (cruzaCaja(a, b, caja)) return false;
     const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
     const largo = Math.hypot(dx, dy, dz);
     const pasos = Math.max(1, Math.ceil(largo / 6));
@@ -121,7 +146,10 @@ export function crearNavegacionBots(datosMapa) {
   const centroNodo = (n) => [pos[n * 3], pos[n * 3 + 1], pos[n * 3 + 2] + (agachados[n] ? 18 : 36) + 1];
 
   // Abrimos función A*: devuelve la lista de puntos desde "desde" hasta "hasta" (o null)
-  function buscarCamino(desde, hasta) {
+  // opciones.semilla + opciones.ruido: cada bot "prefiere" caminos un poco distintos (no van en fila india)
+  // opciones.evitar: Set de puntos que ya usan otros (se recargan para que se abran y rodeen)
+  function buscarCamino(desde, hasta, opciones = {}) {
+    const semilla = opciones.semilla || 0, ruido = opciones.ruido || 0, evitar = opciones.evitar || null;
     if (desde < 0 || hasta < 0) return null;
     if (desde === hasta) return [hasta];
     const g = new Float32Array(cantidad).fill(Infinity);
@@ -160,7 +188,10 @@ export function crearNavegacionBots(datosMapa) {
       for (let k = offsets[n]; k < offsets[n + 1]; k++) {
         const v = destinos[k];
         if (cerrado[v]) continue;
-        const costo = Math.hypot(pos[v * 3] - pos[n * 3], pos[v * 3 + 1] - pos[n * 3 + 1], pos[v * 3 + 2] - pos[n * 3 + 2]) + (tipos[k] ? 24 : 0);
+        const largo = Math.hypot(pos[v * 3] - pos[n * 3], pos[v * 3 + 1] - pos[n * 3 + 1], pos[v * 3 + 2] - pos[n * 3 + 2]);
+        let costo = largo + (tipos[k] ? 24 : 0);
+        if (ruido) costo += largo * ruido * ((Math.imul(v + 1, 2654435761) ^ semilla) >>> 0) / 4294967296;
+        if (evitar && evitar.has(v)) costo += 70;
         const ng = g[n] + costo;
         if (ng < g[v]) { g[v] = ng; previo[v] = n; empujar(v, ng + h(v)); }
       } // Cerramos bucle de vecinos
@@ -186,5 +217,8 @@ export function crearNavegacionBots(datosMapa) {
   const aMundo = (o) => ({ x: o[0] * escala, y: o[2] * escala, z: -o[1] * escala });
   const desdeMundo = (x, y, z) => [x / escala, -z / escala, y / escala];
 
-  return { escala, col, seVen, nodoCercano, buscarCamino, tipoTramo, punto, centroNodo, esAgachado, cantidad, spawns, bunkers, aMundo, desdeMundo };
+  let pisoPrincipal = Infinity;
+  for (let n = 0; n < cantidad; n++) pisoPrincipal = Math.min(pisoPrincipal, pos[n * 3 + 2]);
+
+  return { escala, pisoPrincipal, col, seVen, nodoCercano, buscarCamino, tipoTramo, punto, centroNodo, esAgachado, cantidad, spawns, bunkers, aMundo, desdeMundo };
 } // Cerramos la función crearNavegacionBots
