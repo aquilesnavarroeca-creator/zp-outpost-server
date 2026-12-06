@@ -192,6 +192,7 @@ export function crearNavegacionBots(datosMapa) {
         let costo = largo + (tipos[k] ? 24 : 0);
         if (ruido) costo += largo * ruido * ((Math.imul(v + 1, 2654435761) ^ semilla) >>> 0) / 4294967296;
         if (evitar && evitar.has(v)) costo += 70;
+        if (opciones.prohibir && opciones.prohibir.has(v)) costo += 600;
         const ng = g[n] + costo;
         if (ng < g[v]) { g[v] = ng; previo[v] = n; empujar(v, ng + h(v)); }
       } // Cerramos bucle de vecinos

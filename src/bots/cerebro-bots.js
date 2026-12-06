@@ -12,7 +12,7 @@ import { DATOS_MAPA_ZM_FOX } from "./mapa-zm_fox.js";
 // Abrimos el contenedor objeto AJUSTES_BOTS (podés tocar estos valores para hacerlos más fáciles o difíciles)
 export const AJUSTES_BOTS = {
   nombres: ["[BOT] Carroña", "[BOT] Fénix", "[BOT] Rastrojo", "[BOT] Vigía", "[BOT] Ceniza", "[BOT] Tifón", "[BOT] Cuervo", "[BOT] Óxido",
-    "[BOT] Brasa", "[BOT] Niebla"],
+    "[BOT] Brasa", "[BOT] Niebla", "[BOT] Garra", "[BOT] Plomo", "[BOT] Sombra", "[BOT] Hiena"],
   // --- Percepción (todos)
   campoVisionGrados: 110,     // lo que ven sin girar la cabeza
   oidoCerca: 160,             // a esta distancia te notan aunque estés de espaldas (pasos)
@@ -37,6 +37,11 @@ export const AJUSTES_BOTS = {
   olfatoSeg: [7, 14],         // cada tanto "huelen" más o menos dónde hay humanos (con error)
   errorOlfato: 260,
   empujeBala: 190,
+  // --- Errores humanos (todos)
+  probAFK: 0.12,              // probabilidad por ronda de quedarse AFK un rato
+  afkDuracionSeg: [8, 25],
+  pausasPorSeg: 0.02,         // de vez en cuando se frenan un instante
+  giradasPorSeg: 0.012,       // o se dan vuelta sin querer
   // --- Torpeza en los saltos (probabilidad de errar un salto)
   torpezaZombie: [0.03, 0.08],
   torpezaHumano: [0.02, 0.06]
@@ -80,6 +85,7 @@ export class GestorBotsZP {
     this.bots = new Map(); // socketFalso -> cerebro
     this.cupoRonda = new Map(); // bunker -> cuántos humanos van a juntarse ahí esta ronda
     this.alertas = new Map();   // bunker -> { o, t } a dónde está disparando el grupo
+    this.reservas = new Map();  // punto de aterrizaje -> bot que está saltando hacia ahí
   } // Cerramos el constructor
 
   // Abrimos método: la navegación se arma la primera vez que se necesita
@@ -109,7 +115,7 @@ export class GestorBotsZP {
       const cerebro = {
         player, perfil: crearPerfil(),
         est: { origen: [0, 0, 0], vel: [0, 0, 0], enSuelo: false, agachado: false, agachadoReal: false },
-        camino: [], nodoPrevio: -1, repensarEn: 0, arco: null, saltoListoEn: 0,
+        camino: [], nodoPrevio: -1, repensarEn: 0, tramoFisico: null, saltoListoEn: 0,
         memoria: new Map(), percibirEn: 0, objetivo: null, vistoDesde: new Map(), desvioMirada: 0,
         arma: "ak47", municion: {}, recargandoHasta: 0, cambioHasta: 0, volverPrincipalEn: 0,
         proximoDisparo: 0, balasRafaga: 0, largoRafaga: 6,
@@ -138,13 +144,19 @@ export class GestorBotsZP {
   // Abrimos método: pone al bot en un spawn al azar del mapa (inicio de ronda o respawn de zombie)
   reubicar(cerebro) {
     const nav = this.navegacion();
-    const nodo = nav.spawns[Math.floor(Math.random() * nav.spawns.length)];
+    // Un spawn donde no haya nadie parado
+    let nodo = nav.spawns[Math.floor(Math.random() * nav.spawns.length)];
+    for (let i = 0; i < 12 && this.chocaConJugador(cerebro, nav.centroNodo(nodo), nav.esAgachado(nodo)); i++) {
+      nodo = nav.spawns[Math.floor(Math.random() * nav.spawns.length)];
+    }
     const c = nav.centroNodo(nodo);
     const e = cerebro.est;
     e.origen[0] = c[0]; e.origen[1] = c[1]; e.origen[2] = c[2];
     e.vel[0] = e.vel[1] = e.vel[2] = 0;
     e.enSuelo = false; e.agachado = nav.esAgachado(nodo); e.agachadoReal = nav.esAgachado(nodo);
-    cerebro.camino = []; cerebro.nodoPrevio = nodo; cerebro.repensarEn = 0; cerebro.arco = null;
+    cerebro.camino = []; cerebro.nodoPrevio = nodo; cerebro.repensarEn = 0; cerebro.tramoFisico = null;
+    cerebro.afkEn = Math.random() < AJUSTES_BOTS.probAFK ? Date.now() / 1000 + azar(15, 90) : Infinity;
+    cerebro.afkHasta = 0; cerebro.pausaHasta = 0; cerebro.giroErrorHasta = 0; cerebro.bloqueadoSeg = 0;
     cerebro.memoria.clear(); cerebro.vistoDesde.clear(); cerebro.objetivo = null; cerebro.pista = null; cerebro.rastroId = null;
     cerebro.olfatoEn = Date.now() / 1000 + entre(AJUSTES_BOTS.olfatoSeg) * 0.5;
     cerebro.bunker = -1; cerebro.puesto = -1; cerebro.errorHasta = 0; cerebro.moverEnBunkerEn = 0;
@@ -175,7 +187,7 @@ export class GestorBotsZP {
   // Abrimos método: una bala empuja al bot zombie hacia atrás (como le pasa a un jugador zombie)
   empujar(player, dx, dz) {
     const cerebro = this.cerebroDe(player);
-    if (!cerebro || cerebro.arco) return;
+    if (!cerebro || cerebro.tramoFisico) return;
     const largo = Math.hypot(dx, dz);
     if (largo < 1e-4) return;
     const fuerza = AJUSTES_BOTS.empujeBala * ((player.stats && player.stats.knockbackMult) || 1);
@@ -247,9 +259,30 @@ export class GestorBotsZP {
       const p = cerebro.player;
       if (!p.alive || p.role === ROLES.SPECTATOR) continue;
       try {
-        if (jugando) this.percibir(cerebro, ahora);
-        if (esRolZombie(p.role) && jugando) this.pensarZombie(socketFalso, cerebro, ahora);
-        else this.pensarHumano(socketFalso, cerebro, ahora, jugando);
+        // AFK: se queda quieto un rato sin hacer nada (si lo agarran, mala suerte)
+        if (jugando && ahora >= cerebro.afkEn) {
+          cerebro.afkEn = Infinity;
+          cerebro.afkHasta = ahora + entre(AJUSTES_BOTS.afkDuracionSeg);
+          console.log(`[BOT] ${p.name} quedó AFK`);
+        }
+        if (ahora < cerebro.afkHasta) {
+          cerebro.mirar = null; cerebro.directo = null; cerebro.quieto = true; cerebro.objetivo = null;
+        } else {
+          if (jugando) this.percibir(cerebro, ahora);
+          if (esRolZombie(p.role) && jugando) this.pensarZombie(socketFalso, cerebro, ahora);
+          else this.pensarHumano(socketFalso, cerebro, ahora, jugando);
+          // Errores chiquitos: frenarse un instante o darse vuelta sin querer
+          if (Math.random() < dt * AJUSTES_BOTS.pausasPorSeg) cerebro.pausaHasta = ahora + azar(0.4, 1.4);
+          if (Math.random() < dt * AJUSTES_BOTS.giradasPorSeg) {
+            cerebro.giroErrorHasta = ahora + azar(0.6, 1.5);
+            cerebro.giroErrorYaw = p.yaw + Math.PI + azar(-0.7, 0.7);
+          }
+          if (ahora < cerebro.giroErrorHasta && !cerebro.objetivo) {
+            const o = cerebro.est.origen;
+            cerebro.mirar = [o[0] - Math.sin(cerebro.giroErrorYaw) * 200, o[1] + Math.cos(cerebro.giroErrorYaw) * 200, o[2]];
+            cerebro.giro = 5;
+          }
+        }
         this.mover(cerebro, dt, ahora);
       } catch (e) {
         console.error("[BOT ERROR]", (e && e.stack) || e);
@@ -324,7 +357,11 @@ export class GestorBotsZP {
   irA(cerebro, destino, evitar = null) {
     const nav = this.navegacion();
     const desde = this.nodoActual(cerebro);
-    cerebro.camino = nav.buscarCamino(desde, destino, { semilla: cerebro.perfil.semilla, ruido: cerebro.perfil.ruidoCamino, evitar }) || [];
+    // Puntos donde se trabó hace poco (alguien parado ahí): los esquiva por un rato si hay otra ruta
+    const ahora = Date.now() / 1000;
+    const prohibir = new Set();
+    for (const [n, hasta] of cerebro.trabas || []) { if (hasta > ahora) prohibir.add(n); else cerebro.trabas.delete(n); }
+    cerebro.camino = nav.buscarCamino(desde, destino, { semilla: cerebro.perfil.semilla, ruido: cerebro.perfil.ruidoCamino, evitar, prohibir }) || [];
     cerebro.nodoPrevio = desde;
     cerebro.saltoListoEn = 0;
   } // Cerramos método irA
@@ -589,7 +626,7 @@ export class GestorBotsZP {
       const difAltura = presa.o[2] - yo[2];
       const horizontal = Math.hypot(presa.o[0] - yo[0], presa.o[1] - yo[1]);
       cerebro.mirar = [presa.o[0], presa.o[1], presa.o[2] + 10];
-      if (horizontal < 260 && Math.abs(difAltura) < 20 && !cerebro.arco && this.rectaSegura(cerebro, presa.o)) cerebro.directo = presa.o;
+      if (horizontal < 260 && Math.abs(difAltura) < 20 && !cerebro.tramoFisico && this.rectaSegura(cerebro, presa.o)) cerebro.directo = presa.o;
       // Zarpazo
       if (horizontal < AJUSTES_BOTS.alcanceGarra && Math.abs(difAltura) < 56 && ahora >= cerebro.proximaGarra) {
         const p = cerebro.player;
@@ -598,7 +635,7 @@ export class GestorBotsZP {
         this.sala.broadcast({ type: "zombie_swing", id: p.id, enAire: !pega }, socketFalso);
         if (pega) this.sala.procesarGarra(socketFalso, p, { targetId: presa.jugador.id });
       }
-      if (!cerebro.directo && !cerebro.arco && (ahora >= cerebro.repensarEn || cerebro.camino.length === 0)) {
+      if (!cerebro.directo && !cerebro.tramoFisico && (ahora >= cerebro.repensarEn || cerebro.camino.length === 0)) {
         // De lejos no van todos al mismo punto: cada uno apunta a un lugar cercano distinto
         const dispersion = horizontal > 450 ? 140 : 0;
         const hasta = nav.nodoCercano(presa.o[0] + azar(-dispersion, dispersion), presa.o[1] + azar(-dispersion, dispersion), presa.o[2] - (presa.jugador.crouch ? 18 : 36));
@@ -633,7 +670,7 @@ export class GestorBotsZP {
       cerebro.pista = null;
       pista = null;
     }
-    if (!cerebro.arco && (ahora >= cerebro.repensarEn || cerebro.camino.length === 0)) {
+    if (!cerebro.tramoFisico && (ahora >= cerebro.repensarEn || cerebro.camino.length === 0)) {
       if (pista) this.irA(cerebro, nav.nodoCercano(pista[0], pista[1], pista[2] - 36), evitar);
       else if (cerebro.camino.length === 0) this.irA(cerebro, Math.floor(Math.random() * nav.cantidad), evitar);
       cerebro.repensarEn = ahora + azar(0.8, 1.6);
@@ -658,8 +695,95 @@ export class GestorBotsZP {
     return true;
   } // Cerramos método rectaSegura
 
+  // === Colisión entre jugadores (como en CS: nadie se atraviesa) ===
+  // Abrimos método: devuelve el jugador con el que chocaría el bot si su casco estuviera en "pos"
+  chocaConJugador(cerebro, pos, agachado) {
+    const mitad = agachado ? 18 : 36;
+    for (const otro of this.sala.players.values()) {
+      if (otro === cerebro.player || !otro.alive || otro.role === ROLES.SPECTATOR) continue;
+      const c = this.cerebroDe(otro);
+      const o = c ? c.est.origen : this.origenDe(otro);
+      const mitadOtro = c ? (c.est.agachadoReal ? 18 : 36) : (otro.crouch ? 18 : 36);
+      if (Math.abs(o[0] - pos[0]) < 31 && Math.abs(o[1] - pos[1]) < 31 && Math.abs(o[2] - pos[2]) < mitad + mitadOtro - 2) return otro;
+    }
+    return null;
+  } // Cerramos método chocaConJugador
+
+  // Abrimos método: ¿moverse de "desde" a "hacia" lo mete encima de alguien? (si ya estaban encimados,
+  // se le deja moverse siempre que se aleje, así se despegan solos)
+  bloqueaJugador(cerebro, desde, hacia, agachado) {
+    const otro = this.chocaConJugador(cerebro, hacia, agachado);
+    if (!otro) return null;
+    const c = this.cerebroDe(otro);
+    const o = c ? c.est.origen : this.origenDe(otro);
+    const yaEncimado = this.chocaConJugador(cerebro, desde, agachado) === otro;
+    if (yaEncimado && Math.hypot(hacia[0] - o[0], hacia[1] - o[1]) > Math.hypot(desde[0] - o[0], desde[1] - o[1])) return null;
+    return otro;
+  } // Cerramos método bloqueaJugador
+
+  // Abrimos método: lleva un rato trabado detrás de alguien → marca ese punto y busca otra forma
+  alTrabarse(cerebro, nodo) {
+    cerebro.bloqueadoSeg = 0;
+    (cerebro.trabas ||= new Map()).set(nodo, Date.now() / 1000 + 6);
+    cerebro.repensarEn = 0;
+    cerebro.camino = [];
+    // Un humano que ya está dentro de su bunker no pelea el lugar: se queda donde está
+    if (cerebro.bunker >= 0 && esRolHumano(cerebro.player.role) && cerebro.errorHasta === 0) {
+      const nav = this.navegacion();
+      const aca = this.nodoActual(cerebro);
+      if (nav.bunkers[cerebro.bunker].nodos.includes(aca)) cerebro.puesto = aca;
+      else cerebro.puesto = this.elegirPuesto(cerebro);
+    }
+  } // Cerramos método alTrabarse
+
+  // Abrimos método: ¿hay algún otro jugador a menos de "radio" de ese punto?
+  hayAlguienCerca(cerebro, pos, radio) {
+    for (const otro of this.sala.players.values()) {
+      if (otro === cerebro.player || !otro.alive || otro.role === ROLES.SPECTATOR) continue;
+      const c = this.cerebroDe(otro);
+      const o = c ? c.est.origen : this.origenDe(otro);
+      if (Math.hypot(o[0] - pos[0], o[1] - pos[1]) < radio && Math.abs(o[2] - pos[2]) < 72) return true;
+    }
+    return false;
+  } // Cerramos método hayAlguienCerca
+
+  // Abrimos método: si quedó encimado con alguien (por ejemplo al pararse), se corre un poquito
+  separarDeOtros(cerebro) {
+    const est = cerebro.est;
+    const o = est.origen;
+    const otro = this.chocaConJugador(cerebro, o, est.agachadoReal);
+    if (!otro) return;
+    const c = this.cerebroDe(otro);
+    const q = c ? c.est.origen : this.origenDe(otro);
+    let dx = o[0] - q[0], dy = o[1] - q[1];
+    let d = Math.hypot(dx, dy);
+    if (d < 0.5) { const a = Math.random() * Math.PI * 2; dx = Math.cos(a); dy = Math.sin(a); d = 1; }
+    const casco = est.agachadoReal ? 3 : 1;
+    const nav = this.navegacion();
+    // Se corre 4 unidades solo si ahí sigue habiendo piso (no se tira de una cornisa por despegarse)
+    for (const giro of [0, 0.8, -0.8, 1.6, -1.6]) {
+      const cx = Math.cos(giro), sx = Math.sin(giro);
+      const ux = (dx * cx - dy * sx) / d, uy = (dx * sx + dy * cx) / d;
+      const paso = [o[0] + ux * 4, o[1] + uy * 4, o[2]];
+      if (!this.pasoLibre(casco, o, paso)) continue;
+      const piso = nav.col.trazar(casco, paso, [paso[0], paso[1], paso[2] - 8]);
+      if (est.enSuelo && (piso.fraccion >= 1 || piso.normal[2] < 0.7)) continue;
+      o[0] = paso[0]; o[1] = paso[1];
+      return;
+    }
+  } // Cerramos método separarDeOtros
+
+  // Abrimos método: ¿se puede mover el casco de "a" a "b" sin atravesar paredes?
+  pasoLibre(casco, a, b) {
+    const nav = this.navegacion();
+    const tr = nav.col.trazar(casco, a, b);
+    if (tr.empiezaSolido || tr.todoSolido) return nav.col.hayLugar(casco, b);
+    return tr.fraccion >= 0.999;
+  } // Cerramos método pasoLibre
+
   // === Movimiento ===
-  // Abrimos método: avanza por la red a la velocidad del rol (caminando, agachado, subiendo escaleras o saltando)
+  // Abrimos método: avanza por la red a la velocidad del rol. Los tramos llanos se recorren directo
+  // (comprobando paredes y jugadores); los saltos y las caídas se hacen con la física real de CS.
   seguirCamino(cerebro, dt, ahora) {
     const nav = this.navegacion();
     const est = cerebro.est;
@@ -678,29 +802,44 @@ export class GestorBotsZP {
       const piesDestino = destino[2];
       destino[2] += (agachado ? 18 : 36) + 1;
       const caida = this.pies(cerebro) - piesDestino;
-      // Abrimos condicional: tramo de salto (o una caída grande) → parábola, con su duda y su posible error
-      if (tipo === 1 || (caida > 40 && Math.hypot(destino[0] - o[0], destino[1] - o[1]) > 8)) {
+      // Abrimos condicional: salto o caída → tramo con la física de CS (respeta la gravedad y la velocidad del rol)
+      if (tipo === 1 || (caida > 14 && Math.hypot(destino[0] - o[0], destino[1] - o[1]) > 8)) {
+        if (movido) break;
         if (tipo === 1) {
+          // Primero se para justo en el punto de despegue (ahí se verificó el salto)
+          const partida = nav.centroNodo(cerebro.nodoPrevio);
+          if (est.agachadoReal) partida[2] -= 18;
+          const faltaX = partida[0] - o[0], faltaY = partida[1] - o[1], falta = Math.hypot(faltaX, faltaY);
+          if (falta > 4) {
+            const k = Math.min(1, restante / falta);
+            const paso = [o[0] + faltaX * k, o[1] + faltaY * k, o[2] + (partida[2] - o[2]) * k];
+            if (!this.pasoLibre(est.agachadoReal ? 3 : 1, o, paso) || this.bloqueaJugador(cerebro, o, paso, est.agachadoReal)) return false;
+            o[0] = paso[0]; o[1] = paso[1]; o[2] = paso[2];
+            movido = true; mirarA = destino;
+            break;
+          }
+          // Si hay alguien donde va a caer (o ya está saltando hacia ahí), espera su turno
+          const reservado = this.reservas.get(sig);
+          const ocupado = (reservado && reservado !== cerebro && reservado.tramoFisico) || this.hayAlguienCerca(cerebro, nav.centroNodo(sig), 44);
+          if (ocupado) {
+            cerebro.bloqueadoSeg = (cerebro.bloqueadoSeg || 0) + dt;
+            if (cerebro.bloqueadoSeg > azar(1.5, 3)) this.alTrabarse(cerebro, sig);
+            mirarA = destino;
+            break;
+          }
           if (!cerebro.saltoListoEn) cerebro.saltoListoEn = ahora + azar(0.02, 0.4) * perfil.duda;
           if (ahora < cerebro.saltoListoEn) { mirarA = destino; break; }
         }
         cerebro.saltoListoEn = 0;
-        const largo = Math.hypot(destino[0] - o[0], destino[1] - o[1]);
-        const subida = Math.max(0, destino[2] - o[2]);
-        const torpeza = esRolZombie(p.role) ? perfil.torpezaZ : perfil.torpezaH;
-        cerebro.arco = {
-          desde: o.slice(), hasta: nav.centroNodo(sig), nodo: sig, t: 0,
-          duracion: (tipo === 1 ? Math.min(0.85, Math.max(0.38, largo / 260 + 0.18)) : Math.min(0.9, Math.max(0.3, Math.sqrt(2 * caida / 800) + largo / 500))) * perfil.ritmoSalto * azar(0.95, 1.08),
-          alto: tipo === 1 ? subida + azar(16, 36) : 6, agachado: nav.esAgachado(sig),
-          // Si erra el salto, a mitad de camino lo suelta la física y se cae
-          falla: tipo === 1 && !nav.esAgachado(sig) && Math.random() < torpeza ? azar(0.45, 0.7) : 0
-        };
-        break;
+        this.empezarTramoFisico(cerebro, sig, tipo === 1);
+        this.moverTramoFisico(cerebro, dt, ahora);
+        return true;
       } // Cerramos condicional de salto
       if (!agachado && est.agachadoReal && !nav.col.hayLugar(1, [o[0], o[1], o[2] + 18])) return false;
       if (agachado && !est.agachadoReal) o[2] -= 18;
       if (!agachado && est.agachadoReal) o[2] += 18;
       est.agachadoReal = est.agachado = agachado;
+      const casco = agachado ? 3 : 1;
       // Carril propio: en el piso cada uno se corre un poco del centro del camino
       if (!agachado && piesDestino <= nav.pisoPrincipal + 8 && cerebro.camino.length > 1) {
         const dx0 = destino[0] - o[0], dy0 = destino[1] - o[1], l0 = Math.hypot(dx0, dy0) || 1;
@@ -713,11 +852,29 @@ export class GestorBotsZP {
       mirarA = destino;
       const llega = d <= restante * factor;
       const k = llega ? 1 : restante * factor / d;
-      const nuevo = [o[0] + dx * k, o[1] + dy * k, o[2] + dz * k];
-      if (!nav.col.hayLugar(agachado ? 3 : 1, nuevo)) {
+      let nuevo = [o[0] + dx * k, o[1] + dy * k, o[2] + dz * k];
+      // Abrimos condicional: pared en el medio → que lo resuelva la física (se desliza, no atraviesa)
+      if (!this.pasoLibre(casco, o, nuevo)) {
         if (movido) break;
         return false;
-      }
+      } // Cerramos condicional de pared
+      // Abrimos condicional: otro jugador en el medio → intenta esquivarlo de costado; si no puede, espera atrás
+      if (this.bloqueaJugador(cerebro, o, nuevo, agachado)) {
+        const lado = Math.hypot(dx, dy) || 1;
+        let esquivo = null;
+        for (const desvio of [14, -14, 24, -24]) {
+          const prueba = [nuevo[0] + (-dy / lado) * desvio, nuevo[1] + (dx / lado) * desvio, nuevo[2]];
+          if (this.pasoLibre(casco, o, prueba) && !this.bloqueaJugador(cerebro, o, prueba, agachado)) { esquivo = prueba; break; }
+        }
+        if (!esquivo) {
+          cerebro.bloqueadoSeg = (cerebro.bloqueadoSeg || 0) + dt;
+          // Mucho rato trabado detrás de alguien: busca otro camino (si hay)
+          if (cerebro.bloqueadoSeg > azar(1.2, 2.5)) this.alTrabarse(cerebro, sig);
+          break;
+        }
+        nuevo = esquivo;
+      } // Cerramos condicional de jugador
+      cerebro.bloqueadoSeg = 0;
       o[0] = nuevo[0]; o[1] = nuevo[1]; o[2] = nuevo[2];
       movido = true;
       if (llega || Math.hypot(destino[0] - o[0], destino[1] - o[1]) < 4) {
@@ -730,6 +887,7 @@ export class GestorBotsZP {
     est.vel[0] = est.vel[1] = est.vel[2] = 0;
     est.enSuelo = true;
     cerebro.atascadoSeg = 0;
+    this.separarDeOtros(cerebro);
     cerebro.ultimaPos = o.slice();
     if (cerebro.mirar) cerebro.desvioMirada = this.mirarHacia(cerebro, cerebro.mirar, dt, cerebro.giro);
     else if (mirarA) { this.mirarHacia(cerebro, [mirarA[0], mirarA[1], o[2]], dt); p.pitch *= 0.5; }
@@ -737,61 +895,100 @@ export class GestorBotsZP {
     return true;
   } // Cerramos método seguirCamino
 
+  // Abrimos método: prepara un salto o una caída con la física (igual que se verificó al armar la red)
+  empezarTramoFisico(cerebro, nodo, salto) {
+    const nav = this.navegacion();
+    const p = cerebro.player;
+    const o = cerebro.est.origen;
+    const b = nav.punto(nodo);
+    const largo = Math.hypot(b[0] - o[0], b[1] - o[1]) || 1;
+    const velocidad = 250 * ((p.stats && p.stats.speedMult) || 1) * cerebro.perfil.velocidad;
+    const torpeza = esRolZombie(p.role) ? cerebro.perfil.torpezaZ : cerebro.perfil.torpezaH;
+    // Un salto "errado" sale con poco envión: la física decide si llega o se cae
+    const falla = salto && !nav.esAgachado(nodo) && Math.random() < torpeza;
+    // El salto sale con el envión de una carrera (250 u/s × velocidad del rol), como se verificó al armar la red
+    const impulso = salto ? (falla ? azar(0.3, 0.6) : 1) * 250 : velocidad * 0.6;
+    cerebro.est.vel[0] = (b[0] - o[0]) / largo * impulso;
+    cerebro.est.vel[1] = (b[1] - o[1]) / largo * impulso;
+    cerebro.tramoFisico = { nodo, salto, t: 0, despego: false, falla };
+    if (salto) this.reservas.set(nodo, cerebro);
+  } // Cerramos método empezarTramoFisico
+
+  // Abrimos método: un tick del salto/caída con la física de CS (gravedad y velocidad del rol)
+  moverTramoFisico(cerebro, dt, ahora) {
+    const nav = this.navegacion();
+    const est = cerebro.est;
+    const o = est.origen;
+    const p = cerebro.player;
+    const tf = cerebro.tramoFisico;
+    const b = nav.punto(tf.nodo);
+    const stats = p.stats || {};
+    tf.t += dt;
+    for (let i = 0; i < 2; i++) {
+      let dx = b[0] - o[0], dy = b[1] - o[1];
+      const h = Math.hypot(dx, dy);
+      if (h > 0.01) { dx /= h; dy /= h; }
+      const saltar = tf.salto && !tf.despego && est.enSuelo;
+      const antes = o.slice();
+      simularMovimientoCS(nav.col, est, {
+        adelante: h > 3 ? 1 : 0, lado: 0, dirX: dx, dirY: dy,
+        saltar,
+        agachar: (tf.salto && !est.enSuelo) || (nav.esAgachado(tf.nodo) && h < 40) || (tf.salto && est.agachadoReal && !nav.col.hayLugar(1, [o[0], o[1], o[2] + 18])),
+        caminar: false,
+        // En los saltos usamos los valores de un jugador común (los mismos con que se verificó la red):
+        // así ningún bot salta más alto ni más lejos de lo que puede una persona
+        multVelocidad: tf.salto ? 1 : (stats.speedMult || 1) * cerebro.perfil.velocidad,
+        multGravedad: tf.salto ? 1 : (stats.gravityMult || 1),
+        mirandoArriba: b[2] > this.pies(cerebro) + 4
+      }, dt / 2);
+      if (saltar && !est.enSuelo) tf.despego = true;
+      // Caminando (caídas) nadie atraviesa a nadie; en el aire de un salto lo dejamos pasar y al caer se acomoda
+      if (!tf.salto && this.bloqueaJugador(cerebro, antes, o, est.agachadoReal)) { o[0] = antes[0]; o[1] = antes[1]; est.vel[0] = est.vel[1] = 0; }
+    }
+    const h = Math.hypot(b[0] - o[0], b[1] - o[1]);
+    const pies = this.pies(cerebro);
+    // Abrimos condicional: llegó
+    if (est.enSuelo && (tf.despego || !tf.salto) && h < 14 && Math.abs(pies - b[2]) < 12) {
+      cerebro.nodoPrevio = tf.nodo;
+      if (cerebro.camino[0] === tf.nodo) cerebro.camino.shift();
+      cerebro.tramoFisico = null;
+      if (this.reservas.get(tf.nodo) === cerebro) this.reservas.delete(tf.nodo);
+      est.vel[0] = est.vel[1] = 0;
+    } else if (tf.t > 2.2 || (est.enSuelo && tf.t > 0.25 && pies < b[2] - 24 && (tf.despego || !tf.salto))) {
+      // No llegó (se cayó o quedó corto): vuelve a pensar el camino desde donde quedó
+      if (tf.salto) console.log(`[BOT] ${p.name} erró un salto${tf.falla ? '' : ' (se chocó)'}`);
+      cerebro.tramoFisico = null;
+      if (this.reservas.get(tf.nodo) === cerebro) this.reservas.delete(tf.nodo);
+      cerebro.camino = [];
+      cerebro.repensarEn = 0;
+    } // Cerramos condicional de llegada
+    this.mirarHacia(cerebro, [b[0], b[1], o[2]], dt);
+    this.escribirPosicion(cerebro);
+  } // Cerramos método moverTramoFisico
+
   mover(cerebro, dt, ahora) {
     const nav = this.navegacion();
     const est = cerebro.est;
     const o = est.origen;
     const p = cerebro.player;
 
-    // --- Salto en curso: parábola del punto A al punto B (o se cae si lo erró)
-    if (cerebro.arco) {
-      const a = cerebro.arco;
-      a.t += dt;
-      const f = Math.min(1, a.t / a.duracion);
-      const nx = a.desde[0] + (a.hasta[0] - a.desde[0]) * f;
-      const ny = a.desde[1] + (a.hasta[1] - a.desde[1]) * f;
-      const nz = a.desde[2] + (a.hasta[2] - a.desde[2]) * f + a.alto * 4 * f * (1 - f);
-      // Abrimos condicional: salto errado (o algo en el medio) → lo sigue la física y cae donde caiga
-      if (a.falla && f >= a.falla) {
-        const largo = Math.hypot(a.hasta[0] - a.desde[0], a.hasta[1] - a.desde[1]) || 1;
-        const rapidez = largo / a.duracion * azar(0.35, 0.6);
-        est.vel[0] = (a.hasta[0] - a.desde[0]) / largo * rapidez;
-        est.vel[1] = (a.hasta[1] - a.desde[1]) / largo * rapidez;
-        est.vel[2] = azar(-60, 40);
-        est.enSuelo = false;
-        // Si parado no entra (techo bajo), cae agachado
-        const entraParado = nav.col.hayLugar(1, o);
-        est.agachadoReal = est.agachado = !entraParado;
-        cerebro.arco = null;
-        cerebro.camino = [];
-        cerebro.repensarEn = 0;
-        if (a.falla) console.log(`[BOT] ${p.name} erró un salto`);
-      } else {
-        o[0] = nx; o[1] = ny; o[2] = nz;
-        est.agachadoReal = a.agachado && f > 0.4;
-        if (f >= 1) {
-          o[0] = a.hasta[0]; o[1] = a.hasta[1]; o[2] = a.hasta[2];
-          est.vel[0] = est.vel[1] = est.vel[2] = 0;
-          est.enSuelo = true; est.agachado = a.agachado; est.agachadoReal = a.agachado;
-          cerebro.nodoPrevio = a.nodo;
-          if (cerebro.camino[0] === a.nodo) cerebro.camino.shift();
-          cerebro.arco = null;
-          cerebro.atascadoSeg = 0;
-        }
-        this.mirarHacia(cerebro, [a.hasta[0], a.hasta[1], a.hasta[2]], dt);
-        this.escribirPosicion(cerebro);
-        return;
-      }
+    // --- Salto o caída en curso
+    if (cerebro.tramoFisico) {
+      this.moverTramoFisico(cerebro, dt, ahora);
+      return;
     }
 
     // --- Siguiendo el camino sobre los tramos verificados de la red
+    const pausado = ahora < (cerebro.pausaHasta || 0) || ahora < (cerebro.afkHasta || 0);
     const empujado = ahora < (cerebro.empujadoHasta || 0) || !est.enSuelo;
-    if (!cerebro.directo && !cerebro.quieto && !empujado && cerebro.camino.length) {
+    if (!cerebro.directo && !cerebro.quieto && !pausado && !empujado && cerebro.camino.length) {
       if (this.seguirCamino(cerebro, dt, ahora)) return;
     }
 
-    let dirX = 0, dirY = 0, adelante = 0, saltar = false, subir = false, agachar = false;
-    if (cerebro.directo) {
+    let dirX = 0, dirY = 0, adelante = 0, subir = false, agachar = false;
+    if (pausado) {
+      // quieto (AFK o una "pausa" humana)
+    } else if (cerebro.directo) {
       dirX = cerebro.directo[0] - o[0]; dirY = cerebro.directo[1] - o[1];
       adelante = 1;
       cerebro.camino = [];
@@ -804,46 +1001,48 @@ export class GestorBotsZP {
       agachar = nav.esAgachado(siguiente) || (cerebro.nodoPrevio >= 0 && nav.esAgachado(cerebro.nodoPrevio));
       if (Math.hypot(dirX, dirY) < 18 && Math.abs(q[2] - this.pies(cerebro)) < 30) cerebro.nodoPrevio = cerebro.camino.shift();
     }
+    if ((cerebro.quieto || pausado) && est.agachadoReal) agachar = !nav.col.hayLugar(1, [o[0], o[1], o[2] + 18]) || (cerebro.puesto >= 0 && nav.esAgachado(cerebro.puesto));
     if (cerebro.quieto && cerebro.puesto >= 0 && nav.esAgachado(cerebro.puesto)) agachar = true;
 
     const largo = Math.hypot(dirX, dirY);
     if (largo > 0.001) { dirX /= largo; dirY /= largo; } else { adelante = 0; }
 
-    // Detector de atascos (solo en el modo con física)
+    // Detector de atascos (solo en el modo con física): recalcula y, si sigue muy trabado, lo destraba
     if (ahora >= cerebro.revisarAtascoEn) {
       const movido = Math.hypot(o[0] - cerebro.ultimaPos[0], o[1] - cerebro.ultimaPos[1], o[2] - cerebro.ultimaPos[2]);
       cerebro.atascadoSeg = (adelante && movido < 10) ? cerebro.atascadoSeg + 0.6 : 0;
       cerebro.ultimaPos = o.slice();
       cerebro.revisarAtascoEn = ahora + 0.6;
-      if (cerebro.atascadoSeg >= 1.2) cerebro.saltarAhora = true;
-      if (cerebro.atascadoSeg >= 2.4) { cerebro.camino = []; cerebro.repensarEn = 0; cerebro.directo = null; }
+      if (cerebro.atascadoSeg >= 1.8) { cerebro.camino = []; cerebro.repensarEn = 0; cerebro.directo = null; }
       if (cerebro.atascadoSeg >= 6) {
         const n = this.nodoActual(cerebro);
         const c = nav.centroNodo(n);
-        o[0] = c[0]; o[1] = c[1]; o[2] = c[2]; est.vel[0] = est.vel[1] = est.vel[2] = 0;
-        est.agachadoReal = est.agachado = nav.esAgachado(n);
+        if (!this.chocaConJugador(cerebro, c, nav.esAgachado(n))) {
+          o[0] = c[0]; o[1] = c[1]; o[2] = c[2]; est.vel[0] = est.vel[1] = est.vel[2] = 0;
+          est.agachadoReal = est.agachado = nav.esAgachado(n);
+        }
         cerebro.atascadoSeg = 0;
       }
     }
-    if (cerebro.saltarAhora && est.enSuelo && !agachar) { saltar = true; cerebro.saltarAhora = false; }
-    if (saltar && est.enSuelo) cerebro.enSalto = true;
 
     if (cerebro.mirar) cerebro.desvioMirada = this.mirarHacia(cerebro, cerebro.mirar, dt, cerebro.giro || 9);
     else if (adelante) { this.mirarHacia(cerebro, [o[0] + dirX * 100, o[1] + dirY * 100, o[2]], dt); p.pitch *= 0.5; }
 
     const stats = p.stats || {};
     for (let i = 0; i < 2; i++) {
+      const antes = o.slice();
       simularMovimientoCS(nav.col, est, {
         adelante, lado: 0, dirX, dirY,
-        saltar: saltar && i === 0,
-        agachar: agachar || (!est.enSuelo && cerebro.enSalto),
+        saltar: false,
+        agachar,
         caminar: false,
         multVelocidad: (stats.speedMult || 1) * cerebro.perfil.velocidad,
         multGravedad: stats.gravityMult || 1,
         mirandoArriba: subir
       }, dt / 2);
+      if (this.bloqueaJugador(cerebro, antes, o, est.agachadoReal)) { o[0] = antes[0]; o[1] = antes[1]; est.vel[0] = est.vel[1] = 0; }
     }
-    if (est.enSuelo) cerebro.enSalto = false;
+    this.separarDeOtros(cerebro);
     if (o[2] < -4000) this.reubicar(cerebro);
     this.escribirPosicion(cerebro);
   } // Cerramos método mover
