@@ -1,8 +1,8 @@
-// src/granadas.js — Granadas del servidor: vuelo con la colisión real del mapa, explosión y quemaduras
+// src/granadas.js — Granadas del servidor: vuelo con la colisión real del mapa, explosión, quemaduras y congelamiento
 // El servidor es la autoridad: el cliente solo avisa "la tiré desde acá hacia allá" y el resto se calcula acá.
 // Todo trabaja en UNIDADES DE GOLDSRC (Z arriba, 1 u = 2,5 cm); para hablar con los clientes se pasa al mundo del juego.
 
-import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, CONFIG_GRANADAS } from "./config.js";
+import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, CONFIG_GRANADAS, CATALOGO_ARMAS_SERVIDOR } from "./config.js";
 
 // Abrimos el contenedor objeto con los valores fijos de la simulación
 const FISICA_GRANADA = {
@@ -13,8 +13,25 @@ const FISICA_GRANADA = {
   friccionPiso: 0.8,      // cuánto conserva de su velocidad horizontal al rebotar en el piso
   roceRodando: 2.5,       // freno por segundo mientras rueda apoyada en el piso (si no, rueda cientos de unidades)
   pasoQuemaduraSeg: 0.25, // cada cuánto se aplica el daño del fuego
-  maxDistanciaOrigen: 3.0 // el origen que manda el cliente tiene que estar a menos de 3 m de sus ojos
+  maxDistanciaOrigen: 3.0, // el origen que manda el cliente tiene que estar a menos de 3 m de sus ojos
+  toqueRadio: 26,         // distancia horizontal (u) a la que una granada "toca" a un zombie
+  toqueDesdeSeg: 0.1      // las que explotan al tocar no lo hacen antes de esto (para no explotar en la mano)
 }; // Cerramos el contenedor objeto FISICA_GRANADA
+
+// Abrimos función: ids de todas las granadas del catálogo (fuego, hielo...)
+function tiposDeGranada() {
+  return Object.values(CATALOGO_ARMAS_SERVIDOR).filter((a) => a.tipo === "granada").map((a) => a.id);
+} // Cerramos función tiposDeGranada
+
+// Abrimos función: cuántas recibe por ronda y cuántas puede tener como máximo de un tipo
+function cupoGranada(id) {
+  const porTipo = (CONFIG_GRANADAS.porTipo || {})[id] || {};
+  // Abrimos el contenedor objeto con el cupo del tipo (con los valores generales de respaldo)
+  return {
+    porRonda: porTipo.porRonda ?? CONFIG_GRANADAS.porRonda ?? 0,
+    maximo: porTipo.maximo ?? CONFIG_GRANADAS.maximo ?? 0
+  }; // Cerramos el contenedor objeto de cupo
+} // Cerramos función cupoGranada
 
 // Abrimos la clase GestorGranadas: una por sala
 export class GestorGranadas {
@@ -40,23 +57,57 @@ export class GestorGranadas {
     return null;
   } // Cerramos método socketDe
 
-  // Abrimos método: le avisa a un jugador cuántas granadas tiene
+  // Abrimos método: cuántas granadas de un tipo tiene un jugador
+  cantidad(jugador, tipo) {
+    return (jugador.granadasPorTipo && jugador.granadasPorTipo[tipo]) || 0;
+  } // Cerramos método cantidad
+
+  // Abrimos método: recalcula el total (jugador.granadas = suma de todos los tipos; lo usan los chequeos rápidos)
+  recontar(jugador) {
+    let total = 0;
+    // Abrimos bucle sobre los tipos que tiene
+    for (const n of Object.values(jugador.granadasPorTipo || {})) total += n;
+    // Cerramos bucle de suma
+    jugador.granadas = total;
+  } // Cerramos método recontar
+
+  // Abrimos método: primer tipo de granada que le quede (preferido primero); null si no tiene ninguna
+  tipoDisponible(jugador, preferido = null) {
+    if (preferido && this.cantidad(jugador, preferido) > 0) return preferido;
+    return tiposDeGranada().find((id) => this.cantidad(jugador, id) > 0) || null;
+  } // Cerramos método tipoDisponible
+
+  // Abrimos método: le avisa a un jugador cuántas granadas tiene (total y por tipo)
   avisarCantidad(jugador) {
     const socket = this.socketDe(jugador);
     if (!socket) return;
     // Abrimos el contenedor objeto paqueteCantidad
     const paqueteCantidad = {
       type: "grenade_count",
-      count: jugador.granadas || 0
+      count: jugador.granadas || 0,
+      counts: { ...(jugador.granadasPorTipo || {}) }
     }; // Cerramos el contenedor objeto paqueteCantidad
     socket.send(JSON.stringify(paqueteCantidad));
   } // Cerramos método avisarCantidad
 
-  // Abrimos método: al pasar a humano (inicio de ronda o revivir como humano) recibe sus granadas
+  // Abrimos método: al pasar a humano (inicio de ronda o revivir como humano) recibe sus granadas de cada tipo
   recargarAlSerHumano(jugador) {
-    jugador.granadas = Math.min(CONFIG_GRANADAS.maximo, CONFIG_GRANADAS.porRonda);
+    jugador.granadasPorTipo = {};
+    // Abrimos bucle sobre los tipos de granada del catálogo
+    for (const id of tiposDeGranada()) {
+      const cupo = cupoGranada(id);
+      jugador.granadasPorTipo[id] = Math.min(cupo.maximo, cupo.porRonda);
+    } // Cerramos bucle de tipos
+    this.recontar(jugador);
     this.avisarCantidad(jugador);
   } // Cerramos método recargarAlSerHumano
+
+  // Abrimos método: se queda sin granadas (al dejar de ser humano)
+  vaciar(jugador) {
+    jugador.granadasPorTipo = {};
+    jugador.granadas = 0;
+    this.avisarCantidad(jugador);
+  } // Cerramos método vaciar
 
   // Abrimos método: velocidad de salida como en CS 1.6 a partir de hacia dónde mira (en el mapa, Z arriba).
   // Al ángulo se le suman 10° hacia arriba y la fuerza depende de la mira: (90 − ángulo) × 6, con tope de 750.
@@ -82,9 +133,9 @@ export class GestorGranadas {
   lanzar(jugador, armaId, origenMundo, direccionMundo) {
     const sala = this.sala;
     if (sala.roundState !== "PLAYING" || !jugador.alive || !esRolHumano(jugador.role)) return false;
-    if (!(jugador.granadas > 0)) return false;
     const arma = obtenerArmaServidor(armaId);
     if (!arma || arma.tipo !== "granada" || !arma.granada) return false;
+    if (!(this.cantidad(jugador, arma.id) > 0)) return false;
     // Abrimos condicional: el origen tiene que estar pegado al jugador (nadie tira granadas desde la otra punta)
     const distanciaOrigen = Math.hypot(origenMundo.x - jugador.x, origenMundo.y - jugador.y, origenMundo.z - jugador.z);
     if (!Number.isFinite(distanciaOrigen) || distanciaOrigen > FISICA_GRANADA.maxDistanciaOrigen) return false;
@@ -92,7 +143,8 @@ export class GestorGranadas {
     const largoDir = Math.hypot(direccionMundo.x, direccionMundo.y, direccionMundo.z);
     if (!Number.isFinite(largoDir) || largoDir < 1e-4) return false;
 
-    jugador.granadas--;
+    jugador.granadasPorTipo[arma.id]--;
+    this.recontar(jugador);
     this.avisarCantidad(jugador);
 
     const nav = this.navegacion();
@@ -116,6 +168,7 @@ export class GestorGranadas {
       pos: [salida[0], salida[1], salida[2]],
       vel: this.velocidadLanzamiento(dir, g),
       quieta: false,
+      lanzadaEn: Date.now() / 1000,
       explotaEn: Date.now() / 1000 + g.mechaSeg
     }; // Cerramos el contenedor objeto granada
     this.enVuelo.set(granada.id, granada);
@@ -130,7 +183,7 @@ export class GestorGranadas {
       x: m.x, y: m.y, z: m.z
     }; // Cerramos el contenedor objeto paqueteLanzamiento
     sala.broadcast(paqueteLanzamiento);
-    console.log(`[GRANADA] #${jugador.id} tiró una ${arma.nombre} (le quedan ${jugador.granadas})`);
+    console.log(`[GRANADA] #${jugador.id} tiró una ${arma.nombre} (le quedan ${this.cantidad(jugador, arma.id)})`);
     return true;
   } // Cerramos método lanzar
 
@@ -150,6 +203,11 @@ export class GestorGranadas {
           continue;
         } // Cerramos condicional de mecha
         this.mover(granada, dt);
+        // Abrimos condicional: las que explotan al tocar a un zombie (hielo) revisan si rozaron a alguno
+        if (granada.config.explotaAlTocarZombie && ahora - granada.lanzadaEn >= FISICA_GRANADA.toqueDesdeSeg && this.tocaZombie(granada.pos)) {
+          this.explotar(granada);
+          continue;
+        } // Cerramos condicional de toque
         const m = nav.aMundo(granada.pos);
         // Abrimos el contenedor objeto con la posición de esta granada
         posiciones.push({ id: granada.id, x: Number(m.x.toFixed(3)), y: Number(m.y.toFixed(3)), z: Number(m.z.toFixed(3)) }); // Cerramos el contenedor objeto de posición
@@ -165,7 +223,22 @@ export class GestorGranadas {
       } // Cerramos condicional de envío
     } // Cerramos condicional de granadas en vuelo
     this.actualizarQuemaduras(dt, ahora);
+    this.actualizarCongelados(ahora);
   } // Cerramos método actualizar
+
+  // Abrimos método: ¿la granada (en el mapa) está rozando a algún zombie vivo?
+  tocaZombie(pos) {
+    const nav = this.navegacion();
+    // Abrimos bucle sobre la sala
+    for (const p of this.sala.players.values()) {
+      if (!p.alive || !esRolZombie(p.role)) continue;
+      const o = nav.desdeMundo(p.x, p.y, p.z); // ojos del zombie (los pies están 53 u más abajo, 30 agachado)
+      if (Math.hypot(o[0] - pos[0], o[1] - pos[1]) > FISICA_GRANADA.toqueRadio) continue;
+      if (pos[2] > o[2] + 12 || pos[2] < o[2] - (p.crouch ? 32 : 55)) continue;
+      return true;
+    } // Cerramos bucle de zombies
+    return false;
+  } // Cerramos método tocaZombie
 
   // Abrimos método: un tick de vuelo con gravedad, rebotes y rodado (como las granadas de CS)
   mover(granada, dt) {
@@ -250,10 +323,13 @@ export class GestorGranadas {
       // Abrimos condicional: alcanza si ve el cuerpo o la cabeza (detrás de una caja baja también se quema)
       if (!nav.seVen(centro, cuerpo) && !nav.seVen(centro, o)) continue;
       // Cerramos condicional de línea de visión
-      this.prender(victima, granada);
+      // Abrimos condicional: cada granada hace lo suyo
+      if (g.efecto === "hielo") this.congelar(victima, granada);
+      else this.prender(victima, granada);
+      // Cerramos condicional de efecto
       prendidos++;
     } // Cerramos bucle de zombies alcanzados
-    console.log(`[GRANADA] explotó la #${granada.id}: ${prendidos} zombie(s) prendidos fuego`);
+    console.log(`[GRANADA] explotó la #${granada.id} (${granada.arma}): ${prendidos} zombie(s) alcanzados`);
   } // Cerramos método explotar
 
   // Abrimos método: prende fuego a un zombie (si ya estaba quemándose, se renueva la duración)
@@ -282,10 +358,59 @@ export class GestorGranadas {
     this.sala.broadcast(paqueteFuego);
   } // Cerramos método prender
 
-  // Abrimos método: cuánto se frena un jugador por el fuego (1 = nada)
+  // Abrimos método: congela a un zombie (el Nemesis no se congela: solo se frena un rato)
+  congelar(victima, granada) {
+    const g = granada.config;
+    const ahora = Date.now() / 1000;
+    const esNemesis = victima.role === ROLES.NEMESIS;
+    const segundos = esNemesis ? g.nemesisSeg : g.congeladoSeg;
+    // Abrimos el contenedor objeto congelado (lentitud 0 = no se mueve, no salta y no ataca)
+    victima.congelado = {
+      hasta: ahora + segundos,
+      lentitud: esNemesis ? g.nemesisLentitud : 0,
+      atacanteId: granada.duenoId
+    }; // Cerramos el contenedor objeto congelado
+    // Los bots saben quién los congeló
+    if (granada.dueno && granada.dueno.alive) this.sala.bots.alSerHerido(victima, granada.dueno);
+    // Abrimos el contenedor objeto paqueteHielo (todos dibujan el bloque de hielo; el congelado además se frena)
+    const paqueteHielo = {
+      type: "freeze",
+      id: victima.id,
+      attackerId: granada.duenoId,
+      seconds: segundos,
+      slow: victima.congelado.lentitud
+    }; // Cerramos el contenedor objeto paqueteHielo
+    this.sala.broadcast(paqueteHielo);
+  } // Cerramos método congelar
+
+  // Abrimos método: ¿está completamente congelado? (no se mueve, no salta, no ataca)
+  estaCongelado(jugador) {
+    const c = jugador.congelado;
+    return Boolean(c && c.lentitud === 0 && jugador.alive && Date.now() / 1000 < c.hasta);
+  } // Cerramos método estaCongelado
+
+  // Abrimos método: se derrite el hielo (vence el tiempo, muere o deja de ser zombie)
+  actualizarCongelados(ahora) {
+    // Abrimos bucle sobre la sala
+    for (const p of this.sala.players.values()) {
+      const c = p.congelado;
+      if (!c) continue;
+      // Abrimos condicional: se terminó → avisamos a todos para que saquen el bloque de hielo
+      if (ahora >= c.hasta || !p.alive || !esRolZombie(p.role)) {
+        p.congelado = null;
+        this.sala.broadcast({ type: "unfreeze", id: p.id }); // paquete de fin del congelamiento
+      } // Cerramos condicional de fin
+    } // Cerramos bucle de congelados
+  } // Cerramos método actualizarCongelados
+
+  // Abrimos método: cuánto se frena un jugador por el fuego y el hielo (1 = nada, 0 = quieto)
   lentitudDe(jugador) {
+    const ahora = Date.now() / 1000;
     const q = jugador.quemadura;
-    return q && Date.now() / 1000 < q.hasta && jugador.alive ? q.lentitud : 1;
+    const c = jugador.congelado;
+    const fuego = q && ahora < q.hasta && jugador.alive ? q.lentitud : 1;
+    const hielo = c && ahora < c.hasta && jugador.alive ? c.lentitud : 1;
+    return fuego * hielo;
   } // Cerramos método lentitudDe
 
   // Abrimos método: daño del fuego, cada 0,25 s, por el camino común de daño (combo, Ammo Packs y muertes)
@@ -317,6 +442,10 @@ export class GestorGranadas {
   // Abrimos método: entre rondas no queda nada en vuelo ni prendido
   limpiar() {
     this.enVuelo.clear();
-    for (const p of this.sala.players.values()) p.quemadura = null;
+    // Abrimos bucle: nadie queda prendido fuego ni congelado
+    for (const p of this.sala.players.values()) {
+      p.quemadura = null;
+      p.congelado = null;
+    } // Cerramos bucle de limpieza
   } // Cerramos método limpiar
 } // Cerramos la clase GestorGranadas

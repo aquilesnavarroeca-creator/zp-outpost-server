@@ -225,13 +225,58 @@ export const CATALOGO_ARMAS = {
       nemesisLentitud: 1.0  // ...y no se frena
     }, // Cerramos contenedor objeto granada
     minLevel: 1
-  } // Cerramos el contenedor objeto fuego
+  }, // Cerramos el contenedor objeto fuego
+
+  // Abrimos el contenedor objeto de la Granada de Hielo (mismo slot que la de fuego: la tecla 4 alterna entre las dos).
+  // Congela a los zombies a la vista dentro del radio: no se pueden mover, saltar ni atacar mientras dura el hielo.
+  // Explota al tocar a un zombie (sirve para frenar al que está por infectarte) o, si no toca a nadie, con la mecha
+  hielo: {
+    id: "hielo",
+    nombre: "GRANADA DE HIELO",
+    slot: "grenade",
+    tipo: "granada",
+    familiaAnim: "grenade",
+    damage: 0,
+    headshotDamage: 0,
+    magSize: 1,
+    resMax: 0,
+    fireRate: 1.0,
+    reloadTime: 0,
+    auto: false,
+    recoilMult: 0,
+    calibre: "CONGELANTE",
+    // Abrimos contenedor objeto modelos: primera persona, en la mano (tercera persona) y en el piso/vuelo (w)
+    modelos: {
+      v: "models/armas/v_frostout.gltf",
+      p: "models/armas/p_frostout.gltf",
+      w: "models/armas/w_frostout.gltf"
+    }, // Cerramos contenedor objeto modelos
+    // Abrimos contenedor objeto granada con su comportamiento (unidades de GoldSrc: 1 u = 2,5 cm)
+    granada: {
+      efecto: "hielo",          // qué hace al explotar ("fuego" prende, "hielo" congela)
+      mechaSeg: 1.5,            // si no toca a ningún zombie, explota 1,5 s después de soltarla
+      explotaAlTocarZombie: true, // explota apenas roza a un zombie (a partir de 0,1 s de vuelo)
+      velocidad: 750,
+      gravedad: 0.5,
+      rebote: 0.45,
+      radio: 240,               // alcance (~6 m); solo congela a quien está a la vista de la explosión
+      congeladoSeg: 3,          // segundos que el zombie queda congelado (como en Zombie Plague)
+      nemesisSeg: 1.5,          // el Nemesis no se congela: solo queda frenado este tiempo...
+      nemesisLentitud: 0.5      // ...a la mitad de su velocidad
+    }, // Cerramos contenedor objeto granada
+    minLevel: 1
+  } // Cerramos el contenedor objeto hielo
 }; // Cerramos el contenedor objeto CATALOGO_ARMAS
 
 // Abrimos el contenedor objeto CONFIG_GRANADAS: cuántas granadas recibe cada humano al empezar la ronda
 export const CONFIG_GRANADAS = {
-  porRonda: 1,
-  maximo: 1
+  porRonda: 1, // (valor general, se usa si un tipo no está en porTipo)
+  maximo: 1,
+  // Abrimos el contenedor objeto porTipo: cuántas de cada granada recibe un humano por ronda y cuántas puede tener
+  porTipo: {
+    fuego: { porRonda: 1, maximo: 1 },
+    hielo: { porRonda: 1, maximo: 1 }
+  } // Cerramos el contenedor objeto porTipo
 }; // Cerramos el contenedor objeto CONFIG_GRANADAS
 
 // Abrimos el contenedor objeto CONFIG_MUNICION (estilo zp_human_unlimited_ammo de Zombie Plague)

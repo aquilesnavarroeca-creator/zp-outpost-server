@@ -131,13 +131,18 @@ export class ZombieRoom extends DurableObject {
     player.respawnAt = 0;
     // Los Humanos arrancan con la linterna prendida (igual que el cliente); el resto la tiene apagada
     player.flashlight = esRolHumano(nuevoRol);
-    // Al cambiar de rol se apaga cualquier fuego; los Humanos reciben sus granadas y el resto se queda sin
+    // Al cambiar de rol se apaga cualquier fuego y se derrite el hielo; los Humanos reciben sus granadas y el resto
+    // se queda sin
     player.quemadura = null;
+    // Abrimos condicional: si estaba congelado, avisamos a todos que ya no
+    if (player.congelado) {
+      player.congelado = null;
+      this.broadcast({ type: "unfreeze", id: player.id }); // paquete de fin del congelamiento
+    } // Cerramos condicional de hielo
     if (esRolHumano(nuevoRol)) {
       this.granadas.recargarAlSerHumano(player);
     } else if (player.granadas) {
-      player.granadas = 0;
-      this.granadas.avisarCantidad(player);
+      this.granadas.vaciar(player);
     } // Cerramos condicional de granadas por rol
 
     const statsCalculadas = calcularStatsJugador(player, opciones);
@@ -886,6 +891,8 @@ export class ZombieRoom extends DurableObject {
   // Abrimos el método que valida el zarpazo de un Zombie/Nemesis: chaleco, infección o daño (personas y bots)
   procesarGarra(socket, player, msg) {
     if (this.roundState !== "PLAYING" || !esRolZombie(player.role) || !player.alive) return;
+    // Congelado por una granada de hielo: no puede atacar
+    if (this.granadas.estaCongelado(player)) return;
     const victima = this.buscarJugadorPorId(msg.targetId);
     if (!victima || !victima.alive || !esRolHumano(victima.role)) return;
 
@@ -1028,6 +1035,7 @@ export class ZombieRoom extends DurableObject {
       loadout: player.loadout,
       weapon: player.weapon,
       grenades: player.granadas || 0,
+      grenadeCounts: { ...(player.granadasPorTipo || {}) },
       // Abrimos contenedor objeto stats de progresión
       stats: {
         level: player.level,
@@ -1193,8 +1201,11 @@ export class ZombieRoom extends DurableObject {
               } // Cerramos condicional de candidata válida
             } // Cerramos condicional de selección por slot o por ID
 
-            // Sin granadas no se puede sacar la granada
-            if (armaObjetivo && armaObjetivo.tipo === "granada" && !(player.granadas > 0)) armaObjetivo = null;
+            // Abrimos condicional: con la granada pedida agotada se saca la otra que le quede; sin ninguna, nada
+            if (armaObjetivo && armaObjetivo.tipo === "granada") {
+              const tipo = this.granadas.tipoDisponible(player, armaObjetivo.id);
+              armaObjetivo = tipo ? CATALOGO_ARMAS_SERVIDOR[tipo] : null;
+            } // Cerramos condicional de granada disponible
             // Abrimos condicional: si encontramos un arma válida y distinta a la actual, sincronizamos el cambio
             if (armaObjetivo && player.weapon !== armaObjetivo.id) {
               player.weapon = armaObjetivo.id;
@@ -1319,7 +1330,7 @@ export class ZombieRoom extends DurableObject {
       // Abrimos condicional 'zombie_swing': reenvía el zarpazo de un bando Zombie/Nemesis vivo para animación y sonido 3D
         if (msg.type === "zombie_swing") {
           // Abrimos condicional: validamos que pertenezca al bando Zombie y esté vivo
-          if (esRolZombie(player.role) && player.alive) {
+          if (esRolZombie(player.role) && player.alive && !this.granadas.estaCongelado(player)) {
             // Momento del último zarpazo (el Nemesis que ataca se delata en la oscuridad)
             player.ultimoAtaqueEn = Date.now() / 1000;
             // Abrimos el contenedor objeto paqueteSwing incluyendo si el zarpazo fue al aire

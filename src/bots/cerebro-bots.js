@@ -55,6 +55,12 @@ export const AJUSTES_BOTS = {
   distanciaGranada: [250, 1100],  // ni encima (se quemaría la oportunidad de escapar) ni demasiado lejos
   errorGranadaGrados: { novato: 6, experimentado: 3, experto: 1.2 }, // puntería al tirarla
   seguroGranadaSeg: [0.5, 0.9],   // lo que tarda en sacar el seguro
+  // --- Granada de hielo: se usa de emergencia, cuando un zombie está por agarrarlo
+  probHielo: { novato: 0.55, experimentado: 0.8, experto: 0.95 },  // si se acuerda de usarla a tiempo
+  seguroHieloSeg: { novato: [0.35, 0.55], experimentado: [0.25, 0.4], experto: [0.15, 0.28] }, // apurado
+  hieloDistancia: 320,     // a partir de esta distancia empieza a mirar si el zombie se le viene encima
+  hieloEncima: 130,        // más cerca que esto, la tira sí o sí (si se acuerda)
+  hieloLlegadaSeg: 1.1,    // o si el zombie llega a su alcance de garra en menos de esto
   // --- Clases de zombie que eligen al subir de nivel (probabilidad según la clase del bot)
   probEnfermera: { novato: 0.35, experimentado: 0.5, experto: 0.65 }, // a nivel 3 algunos eligen la Enfermera
   cubrirseRegenSeg: [3, 5],   // la que regenera se queda más tiempo a cubierto (se cura mientras espera)
@@ -956,7 +962,16 @@ export class GestorBotsZP {
       // Abrimos condicional: terminó de sacar el seguro → la suelta
       if (tiro.fase === "seguro" && ahora >= tiro.tirarEn) {
         const nav = this.navegacion();
-        const salio = this.sala.granadas.lanzar(p, "fuego", { x: p.x, y: p.y, z: p.z }, nav.aMundo(tiro.dir));
+        // Abrimos condicional: la de hielo se apunta de nuevo al soltarla (el zombie se siguió moviendo)
+        if (tiro.tipo === "hielo" && tiro.objetivoId != null) {
+          const zombie = this.sala.buscarJugadorPorId(tiro.objetivoId);
+          if (zombie && zombie.alive) {
+            const dir = this.apuntarHielo(cerebro, zombie, ahora);
+            if (dir) tiro.dir = dir;
+          }
+        } // Cerramos condicional de reapuntado
+        const salio = this.sala.granadas.lanzar(p, tiro.tipo || "fuego", { x: p.x, y: p.y, z: p.z }, nav.aMundo(tiro.dir));
+        if (salio && tiro.tipo === "hielo") { this.anotar(cerebro, "hielosTirados"); console.log(`[BOT] ${p.name} tiró una granada de hielo a un zombie que lo iba a agarrar`); }
         this.anotar(cerebro, salio ? "granadasTiradas" : "granadasFallidas");
         tiro.fase = "tirada";
         tiro.volverEn = ahora + 0.6;
@@ -969,11 +984,33 @@ export class GestorBotsZP {
       } // Cerramos condicional de fases del tiro
       return true;
     } // Cerramos condicional de tiro en curso
-    if (!(p.granadas > 0) || ahora < (cerebro.proximaRevisionGranada || 0) || ahora < cerebro.recargandoHasta || ahora < cerebro.cambioHasta) return false;
-    cerebro.proximaRevisionGranada = ahora + azar(0.4, 0.8);
     const A = AJUSTES_BOTS;
     const clase = cerebro.perfil.clase;
     const yo = cerebro.est.origen;
+    // --- Granada de hielo: emergencia, un zombie está por agarrarlo (se revisa seguido y aunque esté recargando)
+    if (this.sala.granadas.cantidad(p, "hielo") > 0 && ahora >= (cerebro.proximaRevisionHielo || 0) && ahora >= cerebro.cambioHasta) {
+      cerebro.proximaRevisionHielo = ahora + 0.15;
+      const amenaza = this.amenazaInminente(cerebro, ahora);
+      // Abrimos condicional: hay un zombie encima
+      if (amenaza) {
+        // Abrimos condicional: no siempre se acuerda a tiempo (el novato se olvida bastante)
+        if (Math.random() < (A.probHielo[clase] || 0.7)) {
+          const seguro = entre(A.seguroHieloSeg[clase] || [0.25, 0.4]);
+          const dir = this.apuntarHielo(cerebro, amenaza.jugador, ahora, seguro);
+          if (dir) {
+            this.empezarTiroGranada(socketFalso, cerebro, ahora, "hielo", dir, seguro, amenaza.jugador.id);
+            this.anotar(cerebro, "hielosDeEmergencia");
+            return true;
+          }
+        } else {
+          cerebro.proximaRevisionHielo = ahora + 1.2; // dudó: recién lo vuelve a pensar en un rato
+          this.anotar(cerebro, "hielosOlvidados");
+        } // Cerramos condicional de reacción
+      } // Cerramos condicional de amenaza
+    } // Cerramos condicional de granada de hielo
+    // --- Granada de fuego: contra grupos de zombies a media distancia
+    if (!(this.sala.granadas.cantidad(p, "fuego") > 0) || ahora < (cerebro.proximaRevisionGranada || 0) || ahora < cerebro.recargandoHasta || ahora < cerebro.cambioHasta) return false;
+    cerebro.proximaRevisionGranada = ahora + azar(0.4, 0.8);
     // Zombies que vio hace muy poco (solo lo que ve, nada de saber dónde están los demás)
     const vistos = [];
     for (const m of cerebro.memoria.values()) if (m.visto && ahora - m.t < 1.5) vistos.push(m.o);
@@ -996,21 +1033,90 @@ export class GestorBotsZP {
     const dir = this.apuntarGranada(cerebro, centro);
     if (!dir) { this.anotar(cerebro, "granadaSinTiroLimpio"); return false; }
     // Saca la granada y empieza a sacarle el seguro
-    const seguro = entre(A.seguroGranadaSeg);
+    this.empezarTiroGranada(socketFalso, cerebro, ahora, "fuego", dir, entre(A.seguroGranadaSeg), null);
+    return true;
+  } // Cerramos método manejarGranada
+
+  // Abrimos método: saca una granada y empieza a sacarle el seguro (la suelta manejarGranada cuando se cumple el tiempo)
+  empezarTiroGranada(socketFalso, cerebro, ahora, tipo, dir, seguro, objetivoId) {
+    const p = cerebro.player;
+    const yo = cerebro.est.origen;
     // Abrimos el contenedor objeto con el tiro en curso
     cerebro.tiroGranada = {
       fase: "seguro",
+      tipo,
+      objetivoId,
       tirarEn: ahora + seguro,
       dir,
       mirar: [yo[0] + dir[0] * 300, yo[1] + dir[1] * 300, yo[2] + 17 + dir[2] * 300],
       armaAnterior: cerebro.arma
     }; // Cerramos el contenedor objeto tiroGranada
-    p.weapon = "fuego";
+    p.weapon = tipo;
     cerebro.cambioHasta = ahora + seguro + 0.7;
-    this.sala.broadcast({ type: "weapon_switch", id: p.id, weapon: "fuego", slot: "grenade" }, socketFalso);
+    this.sala.broadcast({ type: "weapon_switch", id: p.id, weapon: tipo, slot: "grenade" }, socketFalso);
     cerebro.mirar = cerebro.tiroGranada.mirar;
-    return true;
-  } // Cerramos método manejarGranada
+  } // Cerramos método empezarTiroGranada
+
+  // Abrimos método: ¿hay un zombie (que ve) a punto de agarrarlo? Devuelve { jugador, d } o null
+  amenazaInminente(cerebro, ahora) {
+    const A = AJUSTES_BOTS;
+    const yo = cerebro.est.origen;
+    let peor = null;
+    // Abrimos bucle sobre lo que vio hace muy poco (nada de saber dónde están los que no ve)
+    for (const [id, m] of cerebro.memoria) {
+      if (!m.visto || ahora - m.t > 0.4) continue;
+      const zombie = this.sala.buscarJugadorPorId(id);
+      if (!zombie || !zombie.alive || !esRolZombie(zombie.role)) continue;
+      // Uno que ya está congelado no es una amenaza (se ve el bloque de hielo)
+      if (this.sala.granadas.estaCongelado(zombie)) continue;
+      const dx = yo[0] - m.o[0], dy = yo[1] - m.o[1];
+      const d = Math.hypot(dx, dy);
+      if (d > A.hieloDistancia || Math.abs(m.o[2] - yo[2]) > 90) continue;
+      // Qué tan rápido se le acerca (velocidad del zombie hacia él)
+      const v = this.velocidadDe(zombie, m.o, ahora);
+      const acercando = (v[0] * dx + v[1] * dy) / (d || 1);
+      const llegada = acercando > 40 ? Math.max(0, d - A.alcanceGarra) / acercando : Infinity;
+      // Abrimos condicional: encima, o llegando enseguida
+      if (d < A.hieloEncima || llegada < A.hieloLlegadaSeg) {
+        if (!peor || d < peor.d) peor = { jugador: zombie, d };
+      } // Cerramos condicional de amenaza
+    } // Cerramos bucle de memoria
+    return peor;
+  } // Cerramos método amenazaInminente
+
+  // Abrimos método: dirección (en el mapa) para que la granada de hielo le pegue al zombie en el cuerpo
+  // (explota al tocarlo). Calcula dónde va a estar al soltarla y prueba inclinaciones simulando el vuelo real
+  apuntarHielo(cerebro, zombie, ahora, demora = 0) {
+    const nav = this.navegacion();
+    const config = obtenerArmaServidor("hielo").granada;
+    if (!config) return null;
+    const yo = cerebro.est.origen;
+    const ojos = [yo[0], yo[1], yo[2] + (cerebro.est.agachadoReal ? OJOS_AGACHADO : OJOS_PARADO)];
+    const oz = this.origenDe(zombie);
+    const v = this.velocidadDe(zombie, oz, ahora);
+    // Donde va a estar el pecho del zombie cuando la granada llegue (demora del seguro + unos 0,2 s de vuelo)
+    const t = demora + 0.2;
+    const pecho = [oz[0] + v[0] * t, oz[1] + v[1] * t, oz[2] + 8];
+    const errorRad = (AJUSTES_BOTS.errorGranadaGrados[cerebro.perfil.clase] || 3) * Math.PI / 180;
+    const rumbo = Math.atan2(pecho[1] - ojos[1], pecho[0] - ojos[0]) + azar(-errorRad, errorRad);
+    let mejor = null;
+    // Abrimos bucle: inclinaciones de mira (grados, positivo = hacia abajo)
+    for (let grados = -10; grados <= 50; grados += 5) {
+      const pRad = grados * Math.PI / 180 + azar(-errorRad, errorRad);
+      const vista = [Math.cos(pRad) * Math.cos(rumbo), Math.cos(pRad) * Math.sin(rumbo), -Math.sin(pRad)];
+      // Abrimos el contenedor objeto de prueba (mismo vuelo que una granada real, sin agregarla al juego)
+      const prueba = { pos: ojos.slice(), vel: this.sala.granadas.velocidadLanzamiento(vista, config), config, quieta: false }; // Cerramos el contenedor objeto prueba
+      let cerca = Infinity;
+      // Abrimos bucle de 0,6 s de vuelo: lo más cerca que pasa del pecho
+      for (let i = 0; i < 12 && !prueba.quieta; i++) {
+        this.sala.granadas.mover(prueba, 0.05);
+        cerca = Math.min(cerca, Math.hypot(prueba.pos[0] - pecho[0], prueba.pos[1] - pecho[1], (prueba.pos[2] - pecho[2]) * 0.6));
+      } // Cerramos bucle de vuelo
+      if (!mejor || cerca < mejor.cerca) mejor = { vista, cerca };
+    } // Cerramos bucle de inclinaciones
+    // Si ni así le pega, igual la tira hacia sus pies: con la mecha explota cerca y lo congela por el radio
+    return mejor ? mejor.vista : null;
+  } // Cerramos método apuntarHielo
 
   // Abrimos método: dirección (en el mapa) para que la granada caiga en "destino". Prueba el tiro bajo y el alto,
   // con el error de puntería de su clase, y simula el vuelo real: si no cae cerca y a la vista del grupo, no la tira
@@ -1583,7 +1689,7 @@ export class GestorBotsZP {
       }
       if (horizontal < 260 && Math.abs(difAltura) < 20 && !cerebro.tramoFisico && this.rectaSegura(cerebro, presa.o)) cerebro.directo = presa.o;
       // El novato tira zarpazos al aire antes de estar en rango
-      if (perfil.garraAire && horizontal >= AJUSTES_BOTS.alcanceGarra && horizontal < AJUSTES_BOTS.alcanceGarra + perfil.garraAire && ahora >= cerebro.proximaGarra) {
+      if (perfil.garraAire && !this.sala.granadas.estaCongelado(cerebro.player) && horizontal >= AJUSTES_BOTS.alcanceGarra && horizontal < AJUSTES_BOTS.alcanceGarra + perfil.garraAire && ahora >= cerebro.proximaGarra) {
         cerebro.proximaGarra = ahora + AJUSTES_BOTS.pausaGarraSeg * azar(0.85, 1.35);
         this.sala.broadcast({ type: "zombie_swing", id: cerebro.player.id, enAire: true }, socketFalso);
         cerebro.player.ultimoAtaqueEn = ahora;
@@ -1612,6 +1718,7 @@ export class GestorBotsZP {
         return ((presa.o[0] - yo[0]) * fx + (presa.o[1] - yo[1]) * fy) / (horizontal || 1) >= Math.cos(AJUSTES_BOTS.conoGarraGrados / 2 * Math.PI / 180);
       })();
       if (horizontal < AJUSTES_BOTS.alcanceGarra && Math.abs(difAltura) < 56 && ahora >= cerebro.proximaGarra && conoGarra
+        && !this.sala.granadas.estaCongelado(p)
         && nav.seVen([yo[0], yo[1], yo[2] + (cerebro.est.agachadoReal ? OJOS_AGACHADO : OJOS_PARADO)], [presa.o[0], presa.o[1], presa.o[2] + 8])) {
         cerebro.proximaGarra = ahora + (p.role === ROLES.NEMESIS ? AJUSTES_BOTS.pausaGarraNemesisSeg : AJUSTES_BOTS.pausaGarraSeg) * azar(0.85, 1.35) * (1 + 0.35 * this.equilibrio);
         let pega = true;
@@ -1635,7 +1742,8 @@ export class GestorBotsZP {
       // Fila: si el de adelante es otro zombie y no avanza, cada uno reacciona distinto
       if (this.manejarFila(cerebro, ahora)) return;
       // Sin avanzar hace rato (el camino terminó y no lo alcanza): prueba llegar por otro lado
-      if (horizontal > AJUSTES_BOTS.alcanceGarra + 8 && !cerebro.tramoFisico) {
+      // (congelado por una granada de hielo no cuenta: está quieto a la fuerza)
+      if (horizontal > AJUSTES_BOTS.alcanceGarra + 8 && !cerebro.tramoFisico && !this.sala.granadas.estaCongelado(p)) {
         const movido = Math.hypot(yo[0] - (cerebro.posFrenado || yo)[0], yo[1] - (cerebro.posFrenado || yo)[1]);
         if (!cerebro.posFrenado || movido > 24) { cerebro.posFrenado = yo.slice(); cerebro.frenadoDesde = ahora; }
         else if (ahora - cerebro.frenadoDesde > 3 && !(cerebro.filaSeg > 0)) {
@@ -2464,6 +2572,11 @@ export class GestorBotsZP {
     const tf = cerebro.tramoFisico;
     const b = nav.punto(tf.nodo);
     const stats = p.stats || {};
+    // Abrimos condicional: congelado por una granada de hielo en el piso → espera quieto sin gastar el tiempo del tramo
+    if (est.enSuelo && this.sala.granadas.estaCongelado(p)) {
+      est.vel[0] = est.vel[1] = 0;
+      return;
+    } // Cerramos condicional de congelado
     tf.t += dt;
     for (let i = 0; i < 2; i++) {
       let dx = b[0] - o[0], dy = b[1] - o[1];
@@ -2607,6 +2720,11 @@ export class GestorBotsZP {
       saltar = true;
       cerebro.proximoBrinco = ahora + azar(0.3, 1.1);
     }
+    // Abrimos condicional: congelado por una granada de hielo: no camina ni salta (y no cuenta como atascado)
+    if (this.sala.granadas.estaCongelado(p)) {
+      adelante = 0;
+      saltar = false;
+    } // Cerramos condicional de congelado
     if ((cerebro.quieto || pausado) && est.agachadoReal) agachar = !nav.col.hayLugar(1, [o[0], o[1], o[2] + 18]) || (cerebro.puesto >= 0 && nav.esAgachado(cerebro.puesto));
     if (cerebro.quieto && cerebro.puesto >= 0 && nav.esAgachado(cerebro.puesto)) agachar = true;
 
