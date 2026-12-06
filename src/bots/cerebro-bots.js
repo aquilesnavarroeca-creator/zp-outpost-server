@@ -73,7 +73,6 @@ export const AJUSTES_BOTS = {
   asedioFlancoMinimo: 250,    // la entrada secundaria tiene que estar al menos así de lejos de la principal
   asedioMaxPorEntrada: 5,     // más que esto por entrada se traban entre ellos; los que sobran persiguen por su cuenta
   // --- D: Nemesis (barrido del patio y golpe y retirada en bunkers)
-  nemesisSaltoAbierto: [300, 600], // en el patio salta solo en los últimos 300-600 u
   nemesisCorteEscape: 250,    // se corre hasta esto hacia la entrada del bunker más cercano a su presa
   nemesisAtaqueSeg: 2.5,      // golpe y retirada: tiempo máximo encima de un bunker
   nemesisGolpesPorEntrada: 2, // o esta cantidad de zarpazos que pegan
@@ -1627,15 +1626,12 @@ export class GestorBotsZP {
         if (pega) this.sala.procesarGarra(socketFalso, p, { targetId: presa.jugador.id });
         if (pega && cerebro.nem) cerebro.nem.golpes++;
       }
-      // Entrando al bunker: los "saltarines" van saltando para que no les peguen siempre en la cabeza
-      // El Nemesis siempre va saltando (con su gravedad baja salta mucho más)
-      const saltarin = esNemesis ? 1 : perfil.saltarin;
-      // D: el Nemesis en el patio salta recién en los últimos 300-600 u (antes corre: saltar de lejos lo delata y
-      // le hace perder tiempo); contra un bunker salta como antes para no comerse los tiros en la cabeza
-      const distanciaSalto = esNemesis
-        ? (presaEnBunker ? AJUSTES_BOTS.distanciaSaltos * 1.3 : (cerebro.saltoAbierto ||= entre(AJUSTES_BOTS.nemesisSaltoAbierto)))
-        : AJUSTES_BOTS.distanciaSaltos;
-      cerebro.brincar = saltarin > 0 && horizontal < distanciaSalto && horizontal > AJUSTES_BOTS.alcanceGarra + 20;
+      // Entrando al bunker: los "saltarines" van saltando para que no les peguen siempre en la cabeza.
+      // El Nemesis NO va saltando: con su gravedad baja cada salto lo deja mucho tiempo en el aire sin poder
+      // doblar ni seguir el camino, y así no llegaba a los humanos. Salta solo cuando hace falta: en los saltos
+      // de la red de caminos (escalones, cajas, huecos) y para destrabarse
+      const saltarin = esNemesis ? 0 : perfil.saltarin;
+      cerebro.brincar = saltarin > 0 && horizontal < AJUSTES_BOTS.distanciaSaltos && horizontal > AJUSTES_BOTS.alcanceGarra + 20;
       // Fila: si el de adelante es otro zombie y no avanza, cada uno reacciona distinto
       if (this.manejarFila(cerebro, ahora)) return;
       // Sin avanzar hace rato (el camino terminó y no lo alcanza): prueba llegar por otro lado
@@ -2082,8 +2078,8 @@ export class GestorBotsZP {
     if (!(cerebro.filaSeg > cerebro.perfil.paciencia)) return false;
     cerebro.filaSeg = 0;
     const r = Math.random();
-    // Abrimos condicional: elige qué hacer (cada uno a su manera y en su momento)
-    if (r < 0.35) {
+    // Abrimos condicional: elige qué hacer (cada uno a su manera y en su momento). El Nemesis no salta en el lugar
+    if (r < 0.35 && cerebro.player.role !== ROLES.NEMESIS) {
       cerebro.filaAccion = "brincar";
       cerebro.filaHasta = ahora + azar(1, 2.8);
       cerebro.proximoBrinco = ahora + azar(0, 0.6);
