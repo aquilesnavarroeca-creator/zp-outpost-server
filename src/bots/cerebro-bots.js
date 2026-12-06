@@ -49,6 +49,12 @@ export const AJUSTES_BOTS = {
   // --- Zombies
   alcanceGarra: 64,
   garraSegura: 48,
+  // --- Granada de fuego de los humanos bot
+  probGranada: { novato: 0.25, experimentado: 0.45, experto: 0.7 }, // probabilidad de tirarla al ver un grupo
+  grupoGranada: { novato: 3, experimentado: 2, experto: 2 },       // zombies juntos que hacen falta para gastarla
+  distanciaGranada: [250, 1100],  // ni encima (se quemaría la oportunidad de escapar) ni demasiado lejos
+  errorGranadaGrados: { novato: 6, experimentado: 3, experto: 1.2 }, // puntería al tirarla
+  seguroGranadaSeg: [0.5, 0.9],   // lo que tarda en sacar el seguro
   // --- Clases de zombie que eligen al subir de nivel (probabilidad según la clase del bot)
   probEnfermera: { novato: 0.35, experimentado: 0.5, experto: 0.65 }, // a nivel 3 algunos eligen la Enfermera
   cubrirseRegenSeg: [3, 5],   // la que regenera se queda más tiempo a cubierto (se cura mientras espera)
@@ -338,6 +344,7 @@ export class GestorBotsZP {
     this.historialPos.delete(cerebro.player.id);
     // Ni las tácticas que tenía en curso
     cerebro.refugio = null; cerebro.escuadron = null; cerebro.nem = null; cerebro.golpesRecibidos = [];
+    cerebro.tiroGranada = null;
     // Un spawn donde no haya nadie parado
     let nodo = nav.spawns[Math.floor(Math.random() * nav.spawns.length)];
     for (let i = 0; i < 12 && this.chocaConJugador(cerebro, nav.centroNodo(nodo), nav.esAgachado(nodo)); i++) {
@@ -940,6 +947,104 @@ export class GestorBotsZP {
     } // Cerramos condicional de elección
   } // Cerramos método revisarClaseZombie
 
+  // Abrimos método: granada de fuego de un humano bot. Devuelve true mientras está en pleno tiro (no dispara)
+  manejarGranada(socketFalso, cerebro, ahora) {
+    const p = cerebro.player;
+    const tiro = cerebro.tiroGranada;
+    // Abrimos condicional: ya está tirando
+    if (tiro) {
+      cerebro.mirar = tiro.mirar;
+      // Abrimos condicional: terminó de sacar el seguro → la suelta
+      if (tiro.fase === "seguro" && ahora >= tiro.tirarEn) {
+        const nav = this.navegacion();
+        const salio = this.sala.granadas.lanzar(p, "fuego", { x: p.x, y: p.y, z: p.z }, nav.aMundo(tiro.dir));
+        this.anotar(cerebro, salio ? "granadasTiradas" : "granadasFallidas");
+        tiro.fase = "tirada";
+        tiro.volverEn = ahora + 0.6;
+      } else if (tiro.fase === "tirada" && ahora >= tiro.volverEn) {
+        // Vuelve al arma que tenía en la mano
+        cerebro.tiroGranada = null;
+        cerebro.arma = null;
+        this.cambiarArma(socketFalso, cerebro, tiro.armaAnterior || cerebro.perfil.principal, ahora);
+        return false;
+      } // Cerramos condicional de fases del tiro
+      return true;
+    } // Cerramos condicional de tiro en curso
+    if (!(p.granadas > 0) || ahora < (cerebro.proximaRevisionGranada || 0) || ahora < cerebro.recargandoHasta || ahora < cerebro.cambioHasta) return false;
+    cerebro.proximaRevisionGranada = ahora + azar(0.4, 0.8);
+    const A = AJUSTES_BOTS;
+    const clase = cerebro.perfil.clase;
+    const yo = cerebro.est.origen;
+    // Zombies que vio hace muy poco (solo lo que ve, nada de saber dónde están los demás)
+    const vistos = [];
+    for (const m of cerebro.memoria.values()) if (m.visto && ahora - m.t < 1.5) vistos.push(m.o);
+    if (vistos.length < (A.grupoGranada[clase] || 2)) return false;
+    // Con un zombie encima no hay tiempo de sacar el seguro
+    if (vistos.some((o) => Math.hypot(o[0] - yo[0], o[1] - yo[1]) < 150)) return false;
+    // Abrimos bucle: el grupo más numeroso dentro de la distancia útil
+    let mejor = null;
+    for (const o of vistos) {
+      const d = Math.hypot(o[0] - yo[0], o[1] - yo[1]);
+      if (d < A.distanciaGranada[0] || d > A.distanciaGranada[1]) continue;
+      const grupo = vistos.filter((q) => Math.hypot(q[0] - o[0], q[1] - o[1]) < 200 && Math.abs(q[2] - o[2]) < 100);
+      if (!mejor || grupo.length > mejor.grupo.length) mejor = { o, grupo };
+    } // Cerramos bucle de grupos
+    if (!mejor || mejor.grupo.length < (A.grupoGranada[clase] || 2)) return false;
+    if (Math.random() >= (A.probGranada[clase] || 0.4)) return false;
+    // Centro del grupo, a la altura de los pies (ahí conviene que caiga)
+    const centro = [0, 1, 2].map((k) => mejor.grupo.reduce((t, q) => t + q[k], 0) / mejor.grupo.length);
+    centro[2] -= 26;
+    const dir = this.apuntarGranada(cerebro, centro);
+    if (!dir) { this.anotar(cerebro, "granadaSinTiroLimpio"); return false; }
+    // Saca la granada y empieza a sacarle el seguro
+    const seguro = entre(A.seguroGranadaSeg);
+    // Abrimos el contenedor objeto con el tiro en curso
+    cerebro.tiroGranada = {
+      fase: "seguro",
+      tirarEn: ahora + seguro,
+      dir,
+      mirar: [yo[0] + dir[0] * 300, yo[1] + dir[1] * 300, yo[2] + 17 + dir[2] * 300],
+      armaAnterior: cerebro.arma
+    }; // Cerramos el contenedor objeto tiroGranada
+    p.weapon = "fuego";
+    cerebro.cambioHasta = ahora + seguro + 0.7;
+    this.sala.broadcast({ type: "weapon_switch", id: p.id, weapon: "fuego", slot: "grenade" }, socketFalso);
+    cerebro.mirar = cerebro.tiroGranada.mirar;
+    return true;
+  } // Cerramos método manejarGranada
+
+  // Abrimos método: dirección (en el mapa) para que la granada caiga en "destino". Prueba el tiro bajo y el alto,
+  // con el error de puntería de su clase, y simula el vuelo real: si no cae cerca y a la vista del grupo, no la tira
+  apuntarGranada(cerebro, destino) {
+    const nav = this.navegacion();
+    const config = obtenerArmaServidor("fuego").granada;
+    if (!config) return null;
+    const yo = cerebro.est.origen;
+    const ojos = [yo[0], yo[1], yo[2] + (cerebro.est.agachadoReal ? OJOS_AGACHADO : OJOS_PARADO)];
+    const dx = destino[0] - ojos[0], dy = destino[1] - ojos[1];
+    const errorRad = (AJUSTES_BOTS.errorGranadaGrados[cerebro.perfil.clase] || 3) * Math.PI / 180;
+    const rumbo = Math.atan2(dy, dx) + azar(-errorRad, errorRad);
+    let mejor = null;
+    // Abrimos función: prueba una inclinación de mira (grados, positivo = hacia abajo) simulando el vuelo real
+    const probar = (grados) => {
+      const p = (grados * Math.PI / 180) + azar(-errorRad, errorRad);
+      const vista = [Math.cos(p) * Math.cos(rumbo), Math.cos(p) * Math.sin(rumbo), -Math.sin(p)];
+      const fin = this.sala.granadas.simularTrayectoria(ojos, this.sala.granadas.velocidadLanzamiento(vista, config), config);
+      const errorFin = Math.hypot(fin[0] - destino[0], fin[1] - destino[1], fin[2] - destino[2]);
+      // Abrimos condicional: el mejor tiro que deja la explosión a la vista del grupo
+      if (!mejor || errorFin < mejor.error) {
+        if (nav.seVen([fin[0], fin[1], fin[2] + 8], [destino[0], destino[1], destino[2] + 26])) mejor = { vista, error: errorFin, grados };
+      } // Cerramos condicional de mejor tiro
+    }; // Cerramos función probar
+    // Abrimos bucle: barrido grueso de la mira (de mirar arriba a mirar bien abajo, como haría una persona)
+    for (let grados = -40; grados <= 70; grados += 10) probar(grados);
+    // Cerramos bucle de barrido
+    // Afinamos alrededor del mejor
+    if (mejor) { const g0 = mejor.grados; probar(g0 - 5); probar(g0 + 5); }
+    // Solo la tira si cae cerca del grupo (si no, la guarda para otra oportunidad)
+    return mejor && mejor.error < 150 ? mejor.vista : null;
+  } // Cerramos método apuntarGranada
+
   // Abrimos método: ¿este jugador cumple un rol del que depende la ronda? (Nemesis, primer zombie, último de su bando)
   esRolCritico(p) {
     if (p.role === ROLES.NEMESIS || p.esPrimerZombie) return true;
@@ -1067,8 +1172,12 @@ export class GestorBotsZP {
     }
     cerebro.bajoPresion = presion;
 
+    // --- Granada de fuego: si está en pleno tiro (sacando el seguro o recién tirada), solo mira hacia donde tira
+    const tirandoGranada = jugando && this.manejarGranada(socketFalso, cerebro, ahora);
     // --- A quién mira: al zombie que ve; si no, a donde vio/oyó uno; si no, a donde dispara su grupo; si no, vigila
-    if (objetivo) {
+    if (tirandoGranada) {
+      // (cerebro.mirar ya apunta hacia el tiro)
+    } else if (objetivo) {
       cerebro.mirar = [objetivo.o[0], objetivo.o[1], objetivo.o[2] + 10];
       this.manejarArmas(socketFalso, cerebro, objetivo, ahora);
       this.disparar(socketFalso, cerebro, objetivo, ahora);
@@ -2200,7 +2309,8 @@ export class GestorBotsZP {
     const o = est.origen;
     const p = cerebro.player;
     const perfil = cerebro.perfil;
-    const velocidad = 250 * ((p.stats && p.stats.speedMult) || 1) * perfil.velocidad * (cerebro.caminando ? 0.52 : 1)
+    // (el fuego de una granada frena a los zombies: lentitudDe devuelve 1 si no se está quemando)
+    const velocidad = 250 * ((p.stats && p.stats.speedMult) || 1) * perfil.velocidad * (cerebro.caminando ? 0.52 : 1) * this.sala.granadas.lentitudDe(p)
       * (esRolZombie(p.role) ? 1 - 0.12 * Math.max(0, this.equilibrio) + 0.08 * Math.max(0, -this.equilibrio) : 1);
     let restante = velocidad * dt;
     let mirarA = null;
@@ -2553,7 +2663,7 @@ export class GestorBotsZP {
         saltar: saltar && i === 0,
         agachar: agachar || (brinca && !est.enSuelo && i > 0),
         caminar: false,
-        multVelocidad: (stats.speedMult || 1) * cerebro.perfil.velocidad,
+        multVelocidad: (stats.speedMult || 1) * cerebro.perfil.velocidad * this.sala.granadas.lentitudDe(p),
         multGravedad: stats.gravityMult || 1,
         mirandoArriba: subir
       }, dt / 2);

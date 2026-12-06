@@ -96,6 +96,76 @@ export function crearNavegacionBots(datosMapa) {
     return contenido !== -2 && contenido !== -6;
   } // Cerramos función segmentoLibre
 
+  // Abrimos función: primer choque de un PUNTO que va de p1 a p2 por el árbol visual (casco 0, el de las balas y
+  // las granadas). Devuelve { fraccion, normal } del primer sólido, o null si el camino está libre.
+  // "normalEntrada" es la cara por la que entró a la hoja actual (la del último plano que cruzó)
+  function primerChoque(n, x1, y1, z1, x2, y2, z2, f1, f2, normalEntrada) {
+    // Abrimos bucle (igual que segmentoLibre, pero llevando la fracción recorrida)
+    while (n >= 0) {
+      const p = nodos0[n * 3];
+      const nx = planos[p * 4], ny = planos[p * 4 + 1], nz = planos[p * 4 + 2], d = planos[p * 4 + 3];
+      const t1 = nx * x1 + ny * y1 + nz * z1 - d;
+      const t2 = nx * x2 + ny * y2 + nz * z2 - d;
+      if (t1 >= 0 && t2 >= 0) { n = nodos0[n * 3 + 1]; continue; }
+      if (t1 < 0 && t2 < 0) { n = nodos0[n * 3 + 2]; continue; }
+      const f = t1 / (t1 - t2);
+      const mx = x1 + (x2 - x1) * f, my = y1 + (y2 - y1) * f, mz = z1 + (z2 - z1) * f;
+      const fm = f1 + (f2 - f1) * f;
+      const cerca = t1 >= 0 ? nodos0[n * 3 + 1] : nodos0[n * 3 + 2];
+      const lejos = t1 >= 0 ? nodos0[n * 3 + 2] : nodos0[n * 3 + 1];
+      const choque = primerChoque(cerca, x1, y1, z1, mx, my, mz, f1, fm, normalEntrada);
+      if (choque) return choque;
+      // Pasamos al otro lado del plano: si ahí hay sólido, esta cara es la del choque
+      normalEntrada = t1 >= 0 ? [nx, ny, nz] : [-nx, -ny, -nz];
+      n = lejos; x1 = mx; y1 = my; z1 = mz; f1 = fm;
+    } // Cerramos bucle
+    const contenido = hojas0[-(n + 1)];
+    // Abrimos condicional: hoja sólida (o cielo) → choque al entrar a ella
+    if (contenido === -2 || contenido === -6) return { fraccion: f1, normal: normalEntrada || [0, 0, 1], empiezaSolido: !normalEntrada };
+    // Cerramos condicional de hoja sólida
+    return null;
+  } // Cerramos función primerChoque
+
+  // Abrimos función: fracción de entrada de un segmento a una caja y la cara por la que entra (null si no la cruza)
+  function entradaCaja(a, b, caja) {
+    let t0 = 0, t1 = 1, eje = -1, signo = 0;
+    // Abrimos bucle por los tres ejes (método de las franjas)
+    for (let k = 0; k < 3; k++) {
+      const d = b[k] - a[k];
+      if (Math.abs(d) < 1e-6) { if (a[k] < caja.min[k] || a[k] > caja.max[k]) return null; continue; }
+      let ta = (caja.min[k] - a[k]) / d, tb = (caja.max[k] - a[k]) / d;
+      let s = -1;
+      if (ta > tb) { [ta, tb] = [tb, ta]; s = 1; }
+      if (ta > t0) { t0 = ta; eje = k; signo = s; }
+      t1 = Math.min(t1, tb);
+      if (t0 > t1) return null;
+    } // Cerramos bucle de ejes
+    if (eje < 0) return { fraccion: 0, normal: [0, 0, 1], empiezaSolido: true };
+    const normal = [0, 0, 0];
+    normal[eje] = signo;
+    return { fraccion: t0, normal, empiezaSolido: false };
+  } // Cerramos función entradaCaja
+
+  // Abrimos función pública: traza un punto de "a" a "b" (granadas). Mismo formato que col.trazar:
+  // { fraccion, fin, normal, todoSolido }
+  function trazarPunto(a, b) {
+    let mejor = primerChoque(raiz0, a[0], a[1], a[2], b[0], b[1], b[2], 0, 1, null);
+    // Abrimos bucle: las paredes que son entidades (func_wall) también frenan
+    for (const caja of cajasVista) {
+      const c = entradaCaja(a, b, caja);
+      if (c && (!mejor || c.fraccion < mejor.fraccion)) mejor = c;
+    } // Cerramos bucle de cajas
+    if (!mejor) return { fraccion: 1, fin: [b[0], b[1], b[2]], normal: [0, 0, 0], todoSolido: false };
+    const f = Math.max(0, mejor.fraccion);
+    // Abrimos el contenedor objeto resultado del trazado
+    return {
+      fraccion: f,
+      fin: [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f],
+      normal: mejor.normal,
+      todoSolido: Boolean(mejor.empiezaSolido)
+    }; // Cerramos el contenedor objeto resultado
+  } // Cerramos función trazarPunto
+
   // Abrimos función: línea de visión entre dos puntos (árbol del mapa + paredes que son entidades)
   function seVen(a, b) {
     for (const caja of cajasVista) if (cruzaCaja(a, b, caja)) return false;
@@ -508,6 +578,6 @@ export function crearNavegacionBots(datosMapa) {
     }); // Cerramos el contenedor array listaEntradas
   }); // Cerramos bucle por bunker
 
-  return { escala, esSalto, carreraDe, pisoPrincipal, col, seVen, nodoCercano, nodosCerca, enBunker, bunkerDe,
+  return { escala, esSalto, carreraDe, pisoPrincipal, col, seVen, trazarPunto, nodoCercano, nodosCerca, enBunker, bunkerDe,
     crearBusqueda, avanzarBusqueda, crearCampo, avanzarCampo, caminoDesdeCampo, liberarCampo, buscarCamino, tipoTramo, punto, centroNodo, esAgachado, cantidad, spawns, bunkers, aMundo, desdeMundo };
 } // Cerramos la función crearNavegacionBots

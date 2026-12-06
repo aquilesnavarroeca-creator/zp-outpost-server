@@ -186,8 +186,53 @@ export const CATALOGO_ARMAS = {
       disparo: ["sounds/armas/deagle-1.wav", "sounds/armas/deagle-2.wav"]
     }, // Cerramos contenedor objeto sonidos
     minLevel: 1
-  } // Cerramos el contenedor objeto deagle
+  }, // Cerramos el contenedor objeto deagle
+
+  // Abrimos el contenedor objeto de la Granada de Fuego (slot granada). No dispara: se sostiene el clic para sacar el
+  // seguro y al soltar se tira. El servidor simula el vuelo con la colisión del mapa y prende fuego a los zombies
+  fuego: {
+    id: "fuego",
+    nombre: "GRANADA DE FUEGO",
+    slot: "grenade",
+    tipo: "granada",
+    familiaAnim: "grenade",
+    damage: 0,
+    headshotDamage: 0,
+    magSize: 1,
+    resMax: 0,
+    fireRate: 1.0,
+    reloadTime: 0,
+    auto: false,
+    recoilMult: 0,
+    calibre: "INCENDIARIA",
+    // Abrimos contenedor objeto modelos: primera persona, en la mano (tercera persona) y en el piso/vuelo (w)
+    modelos: {
+      v: "models/armas/v_fuegoout.gltf",
+      p: "models/armas/p_fuegoout.gltf",
+      w: "models/armas/w_fuegoout.gltf"
+    }, // Cerramos contenedor objeto modelos
+    // Abrimos contenedor objeto granada con su comportamiento (unidades de GoldSrc: 1 u = 2,5 cm)
+    granada: {
+      mechaSeg: 1.5,        // explota 1,5 s después de soltarla (como en CS)
+      velocidad: 750,       // velocidad de salida en u/s (como en CS)
+      gravedad: 0.5,        // fracción de la gravedad (las granadas de CS usan 0,5)
+      rebote: 0.45,         // cuánto conserva al rebotar en paredes y piso
+      radio: 240,           // alcance de la explosión (~6 m); solo quema a quien está a la vista
+      duracionSeg: 6,       // segundos que el zombie queda prendido fuego
+      danioPorSeg: 40,      // daño por segundo mientras se quema (6 s = 240, un cuarto de un zombie infectado)
+      lentitud: 0.6,        // los zombies prendidos fuego se mueven al 60% de su velocidad
+      nemesisDanio: 0.5,    // el Nemesis recibe la mitad del daño del fuego...
+      nemesisLentitud: 1.0  // ...y no se frena
+    }, // Cerramos contenedor objeto granada
+    minLevel: 1
+  } // Cerramos el contenedor objeto fuego
 }; // Cerramos el contenedor objeto CATALOGO_ARMAS
+
+// Abrimos el contenedor objeto CONFIG_GRANADAS: cuántas granadas recibe cada humano al empezar la ronda
+export const CONFIG_GRANADAS = {
+  porRonda: 1,
+  maximo: 1
+}; // Cerramos el contenedor objeto CONFIG_GRANADAS
 
 // Abrimos el contenedor objeto CONFIG_MUNICION (estilo zp_human_unlimited_ammo de Zombie Plague)
 //   "normal"   ... se gastan balas y reserva (comportamiento clásico)
@@ -278,7 +323,7 @@ export function crearLoadoutInicial() {
     primary: ARMA_DEFAULT_ID,
     secondary: "deagle",
     melee: null,
-    grenade: null
+    grenade: "fuego"
   }; // Cerramos el contenedor objeto loadout
   return loadout;
 } // Cerramos la función auxiliar crearLoadoutInicial

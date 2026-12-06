@@ -22,6 +22,7 @@ import {
 } from "./config.js";
 import { REGISTRO_MODOS, obtenerModuloModo, elegirModoParaRonda } from "./modes/index.js";
 import { GestorBotsZP } from "./bots/cerebro-bots.js";
+import { GestorGranadas } from "./granadas.js";
 
 // Abrimos la clase DurableObject ZombieRoom que gestiona una sala completa de Zombie Plague
 export class ZombieRoom extends DurableObject {
@@ -39,6 +40,8 @@ export class ZombieRoom extends DurableObject {
     this.snapshotLoopId = null;
     // Bots del servidor (aparecen cuando entra el primer jugador real y se van cuando se va el último)
     this.bots = new GestorBotsZP(this);
+    // Granadas: vuelo, explosiones y quemaduras (usa la colisión del mapa que cargan los bots)
+    this.granadas = new GestorGranadas(this);
   } // Cerramos el constructor de la sala
 
   // Abrimos el método que cuenta solo a las personas conectadas (sin bots)
@@ -128,6 +131,14 @@ export class ZombieRoom extends DurableObject {
     player.respawnAt = 0;
     // Los Humanos arrancan con la linterna prendida (igual que el cliente); el resto la tiene apagada
     player.flashlight = esRolHumano(nuevoRol);
+    // Al cambiar de rol se apaga cualquier fuego; los Humanos reciben sus granadas y el resto se queda sin
+    player.quemadura = null;
+    if (esRolHumano(nuevoRol)) {
+      this.granadas.recargarAlSerHumano(player);
+    } else if (player.granadas) {
+      player.granadas = 0;
+      this.granadas.avisarCantidad(player);
+    } // Cerramos condicional de granadas por rol
 
     const statsCalculadas = calcularStatsJugador(player, opciones);
     player.stats = statsCalculadas;
@@ -403,6 +414,8 @@ export class ZombieRoom extends DurableObject {
 
     // Los bots piensan y se mueven al mismo ritmo que los snapshots (20 veces por segundo)
     this.bots.actualizar(0.05);
+    // Granadas en vuelo y zombies prendidos fuego
+    this.granadas.actualizar(0.05);
 
     // Abrimos el contenedor array listaMovimientos para acumular solo a quienes cambiaron en este tick
     const listaMovimientos = []; // Cerramos el contenedor array listaMovimientos
@@ -570,6 +583,8 @@ export class ZombieRoom extends DurableObject {
 
   // Abrimos el método que revive a todos como Humanos e inicia los 10s de preparación
   iniciarCuentaRegresiva() {
+    // Entre rondas no queda ninguna granada en vuelo ni nadie prendido fuego
+    this.granadas.limpiar();
     // Abrimos bucle sobre todos los jugadores para restaurar su rol humano, stats y loadout elegido
     for (const p of this.players.values()) {
       this.restaurarJugadorComoHumano(p);
@@ -769,23 +784,7 @@ export class ZombieRoom extends DurableObject {
     const multDanio = (player.stats && player.stats.damageMult) ? player.stats.damageMult : 1.0;
     const danioBase = esCabeza ? armaAtacante.headshotDamage : armaAtacante.damage;
     const danio = Math.round(danioBase * multDanio);
-    victima.hp = Math.max(0, victima.hp - danio);
 
-    // Abrimos el contenedor objeto paqueteDanio
-    const paqueteDanio = {
-      type: "damage",
-      attackerId: player.id,
-      targetId: victima.id,
-      weapon: armaAtacante.id,
-      hp: victima.hp,
-      dmg: danio,
-      isHeadshot: esCabeza,
-      dx: Number(msg.dx) || 0,
-      dy: Number(msg.dy) || 0,
-      dz: Number(msg.dz) || 0
-    }; // Cerramos el contenedor objeto paqueteDanio
-
-    this.broadcast(paqueteDanio);
     // Si la víctima es un bot, la bala lo empuja hacia atrás como a un zombie de verdad
     // Abrimos el contenedor objeto con lo que define la fuerza del empuje (arma, distancia y si fue a la cabeza)
     const datosEmpuje = {
@@ -796,23 +795,61 @@ export class ZombieRoom extends DurableObject {
     this.bots.empujar(victima, Number(msg.dx) || 0, Number(msg.dz) || 0, datosEmpuje);
     this.bots.alSerHerido(victima, player);
 
-    player.comboDamage += danio;
-    player.comboHits++;
-    player.comboEndTime = Date.now() + CONFIG_SALA.comboWindowMs;
+    // Abrimos llamada al camino común de daño (combo, Ammo Packs, muerte y fin de ronda)
+    this.aplicarDanioAZombie(socket, player, victima, danio, {
+      arma: armaAtacante.id,
+      cabeza: esCabeza,
+      dx: Number(msg.dx) || 0,
+      dy: Number(msg.dy) || 0,
+      dz: Number(msg.dz) || 0
+    }); // Cerramos llamada a aplicarDanioAZombie
+  } // Cerramos el método procesarImpactoBala
 
-    // Abrimos el contenedor objeto paqueteCombo enviado solo al atacante
-    const paqueteCombo = {
-      type: "combo_update",
-      damage: player.comboDamage,
-      hits: player.comboHits,
-      apEstimados: Math.floor(player.comboDamage / CONFIG_SALA.damagePerAp)
-    }; // Cerramos el contenedor objeto paqueteCombo
+  // Abrimos el método común de daño a un Zombie/Nemesis (balas y fuego).
+  // "socket"/"atacante" pueden ser null (por ejemplo, el que tiró la granada se fue): el daño se aplica igual pero
+  // nadie suma combo ni Ammo Packs. Opciones: arma, cabeza, dx/dy/dz (dirección del impacto), fuego, atacanteId
+  aplicarDanioAZombie(socket, atacante, victima, danio, opciones = {}) {
+    if (!victima.alive || !esRolZombie(victima.role)) return;
+    victima.hp = Math.max(0, victima.hp - danio);
+    const atacanteId = atacante ? atacante.id : (opciones.atacanteId ?? null);
 
-    socket.send(JSON.stringify(paqueteCombo));
+    // Abrimos el contenedor objeto paqueteDanio
+    const paqueteDanio = {
+      type: "damage",
+      attackerId: atacanteId,
+      targetId: victima.id,
+      weapon: opciones.arma || null,
+      hp: victima.hp,
+      dmg: danio,
+      isHeadshot: Boolean(opciones.cabeza),
+      fire: Boolean(opciones.fuego),
+      dx: opciones.dx || 0,
+      dy: opciones.dy || 0,
+      dz: opciones.dz || 0
+    }; // Cerramos el contenedor objeto paqueteDanio
+    this.broadcast(paqueteDanio);
+
+    // Abrimos condicional: combo del atacante (si sigue en la sala)
+    if (atacante && socket) {
+      atacante.comboDamage += danio;
+      atacante.comboHits++;
+      atacante.comboEndTime = Date.now() + CONFIG_SALA.comboWindowMs;
+
+      // Abrimos el contenedor objeto paqueteCombo enviado solo al atacante
+      const paqueteCombo = {
+        type: "combo_update",
+        damage: atacante.comboDamage,
+        hits: atacante.comboHits,
+        apEstimados: Math.floor(atacante.comboDamage / CONFIG_SALA.damagePerAp)
+      }; // Cerramos el contenedor objeto paqueteCombo
+
+      socket.send(JSON.stringify(paqueteCombo));
+    } // Cerramos condicional de combo
 
     // Abrimos condicional: si la vida del objetivo llegó a 0, procesamos la eliminación y posible respawn
     if (victima.hp <= 0) {
       victima.alive = false;
+      victima.quemadura = null;
 
       const modoCfg = obtenerConfigModo(this.roundMode);
       const puedeRevivir = modoCfg.respawnZombies
@@ -826,22 +863,25 @@ export class ZombieRoom extends DurableObject {
       const paqueteMuerte = {
         type: "player_kill",
         id: victima.id,
-        killerId: player.id,
-        weapon: armaAtacante.id,
-        isHeadshot: esCabeza,
+        killerId: atacanteId,
+        weapon: opciones.arma || null,
+        isHeadshot: Boolean(opciones.cabeza),
         willRespawn: puedeRevivir,
         respawnIn: demoraSeg
       }; // Cerramos el contenedor objeto paqueteMuerte
 
       this.broadcast(paqueteMuerte);
-      this.cerrarComboJugador(socket, player);
-      const premioBaja = victima.role === ROLES.NEMESIS ? CONFIG_SALA.apKillBonus * 3 : CONFIG_SALA.apKillBonus;
-      const motivoBaja = victima.role === ROLES.NEMESIS ? "NEMESIS ELIMINADO" : "ZOMBIE ELIMINADO";
-      this.otorgarRecompensa(socket, player, premioBaja, motivoBaja);
-      console.log(`[KILL] #${player.id} eliminó a #${victima.id} (${victima.role})${puedeRevivir ? ` (respawn en ${demoraSeg}s)` : ""}`);
+      // Abrimos condicional: premio para el atacante (si sigue en la sala)
+      if (atacante && socket) {
+        this.cerrarComboJugador(socket, atacante);
+        const premioBaja = victima.role === ROLES.NEMESIS ? CONFIG_SALA.apKillBonus * 3 : CONFIG_SALA.apKillBonus;
+        const motivoBaja = victima.role === ROLES.NEMESIS ? "NEMESIS ELIMINADO" : (opciones.fuego ? "ZOMBIE CALCINADO" : "ZOMBIE ELIMINADO");
+        this.otorgarRecompensa(socket, atacante, premioBaja, motivoBaja);
+      } // Cerramos condicional de premio
+      console.log(`[KILL] #${atacanteId} eliminó a #${victima.id} (${victima.role})${opciones.fuego ? " con fuego" : ""}${puedeRevivir ? ` (respawn en ${demoraSeg}s)` : ""}`);
       this.verificarFinDeRonda();
     } // Cerramos condicional de muerte de objetivo
-  } // Cerramos el método procesarImpactoBala
+  } // Cerramos el método aplicarDanioAZombie
 
   // Abrimos el método que valida el zarpazo de un Zombie/Nemesis: chaleco, infección o daño (personas y bots)
   procesarGarra(socket, player, msg) {
@@ -987,6 +1027,7 @@ export class ZombieRoom extends DurableObject {
       seconds: this.roundTimer,
       loadout: player.loadout,
       weapon: player.weapon,
+      grenades: player.granadas || 0,
       // Abrimos contenedor objeto stats de progresión
       stats: {
         level: player.level,
@@ -1152,6 +1193,8 @@ export class ZombieRoom extends DurableObject {
               } // Cerramos condicional de candidata válida
             } // Cerramos condicional de selección por slot o por ID
 
+            // Sin granadas no se puede sacar la granada
+            if (armaObjetivo && armaObjetivo.tipo === "granada" && !(player.granadas > 0)) armaObjetivo = null;
             // Abrimos condicional: si encontramos un arma válida y distinta a la actual, sincronizamos el cambio
             if (armaObjetivo && player.weapon !== armaObjetivo.id) {
               player.weapon = armaObjetivo.id;
@@ -1216,6 +1259,16 @@ export class ZombieRoom extends DurableObject {
           } // Cerramos condicional de equipo en select_class
           return;
         } // Cerramos condicional 'select_class'
+
+        // Abrimos condicional 'grenade_throw': un Humano soltó la granada (el servidor la valida y simula el vuelo)
+        if (msg.type === "grenade_throw") {
+          // Abrimos el contenedor objeto origen (ojos/mano del que la tira, en el mundo del juego)
+          const origen = { x: Number(msg.x), y: Number(msg.y), z: Number(msg.z) }; // Cerramos el contenedor objeto origen
+          // Abrimos el contenedor objeto direccion hacia donde la tiró
+          const direccion = { x: Number(msg.dx), y: Number(msg.dy), z: Number(msg.dz) }; // Cerramos el contenedor objeto direccion
+          this.granadas.lanzar(player, typeof msg.weapon === "string" ? msg.weapon : player.weapon, origen, direccion);
+          return;
+        } // Cerramos condicional 'grenade_throw'
 
         // Abrimos condicional 'weapon_fire': reenvía la animación de disparo de un rol con arma vivo al resto
         if (msg.type === "weapon_fire") {
