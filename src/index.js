@@ -298,6 +298,64 @@ export class ZombieRoom extends DurableObject {
     } // Cerramos bucle de revisión de respawns
   } // Cerramos el método procesarRespawnsPendientes
 
+  // Abrimos el método que cura a los zombies que regeneran y avisa a todos la vida nueva (se llama cada 1 s)
+  aplicarRegeneracion() {
+    // Abrimos el contenedor array con los jugadores cuya vida cambió en este segundo
+    const curados = []; // Cerramos el contenedor array curados
+    // Abrimos bucle sobre los jugadores de la sala
+    for (const p of this.players.values()) {
+      if (!p.alive || !esRolZombie(p.role) || !p.stats) continue;
+      const porSegundo = p.stats.regenPerSec || 0;
+      const maximo = p.stats.maxHp || p.hp;
+      // Abrimos condicional: solo si regenera y le falta vida
+      if (porSegundo > 0 && p.hp < maximo) {
+        p.hp = Math.min(maximo, Math.round(p.hp + porSegundo));
+        // Abrimos el contenedor objeto con la vida nueva de este jugador
+        curados.push({ id: p.id, hp: p.hp }); // Cerramos el contenedor objeto del curado
+      } // Cerramos condicional de regeneración
+    } // Cerramos bucle de jugadores
+    // Abrimos condicional: un solo paquete con todos los que se curaron
+    if (curados.length) {
+      // Abrimos el contenedor objeto paqueteRegeneracion
+      const paqueteRegeneracion = {
+        type: "hp_regen",
+        players: curados
+      }; // Cerramos el contenedor objeto paqueteRegeneracion
+      this.broadcast(paqueteRegeneracion);
+    } // Cerramos condicional de envío
+  } // Cerramos el método aplicarRegeneracion
+
+  // Abrimos el método que aplica la clase zombie elegida (personas por el menú y bots al subir de nivel).
+  // Si está jugando como zombie vivo, queda guardada para cuando reviva o la próxima ronda
+  elegirClaseZombieJugador(player, claseZ, socket) {
+    // Abrimos condicional: cambio diferido vs inmediato
+    if (this.roundState === "PLAYING" && player.alive && esRolZombie(player.role)) {
+      player.nextZombieClass = claseZ.id;
+      // Abrimos contenedor objeto paquetePendienteZ
+      const paquetePendienteZ = {
+        type: "class_pending",
+        team: "zombie",
+        classId: claseZ.id,
+        className: claseZ.nombre
+      }; // Cerramos contenedor objeto paquetePendienteZ
+      socket.send(JSON.stringify(paquetePendienteZ));
+    } else {
+      player.zombieClass = claseZ.id;
+      player.zombieModel = claseZ.modelId;
+      player.nextZombieClass = null;
+
+      // Abrimos el contenedor objeto confirmacionClaseZ
+      const confirmacionClaseZ = {
+        type: "class_selected",
+        id: player.id,
+        team: "zombie",
+        classId: claseZ.id,
+        modelId: claseZ.modelId
+      }; // Cerramos el contenedor objeto confirmacionClaseZ
+      this.broadcast(confirmacionClaseZ);
+    } // Cerramos condicional de cambio diferido vs inmediato
+  } // Cerramos el método elegirClaseZombieJugador
+
  // Abrimos el método que inicia el intervalo de 1 segundo de la sala y el bucle de snapshots a 20 Hz
   iniciarRelojSala() {
     // Abrimos condicional: creamos el reloj de ronda solo si no estaba corriendo (evita reiniciar el segundo al entrar alguien)
@@ -421,6 +479,8 @@ export class ZombieRoom extends DurableObject {
   // Abrimos el método que avanza el estado de la ronda cada segundo
   tickRonda() {
     this.revisarCombosVencidos();
+    // Cada segundo de ronda los zombies que regeneran recuperan vida (Enfermera y mejora de regeneración)
+    if (this.roundState === "PLAYING") this.aplicarRegeneracion();
 
     // Abrimos condicional: si hay menos jugadores que el mínimo, volvemos a WAITING conservando nivel/XP/AP
     if (this.players.size < CONFIG_SALA.minPlayersToStart) {
@@ -1150,32 +1210,8 @@ export class ZombieRoom extends DurableObject {
             const claseZ = CLASES_ZOMBIES_SERVIDOR[msg.classId];
             // Abrimos condicional: verificamos existencia y nivel requerido
             if (claseZ && player.level >= claseZ.minLevel) {
-              // Si la ronda ya está jugando y el jugador está vivo como Zombie, diferimos el cambio
-              if (this.roundState === "PLAYING" && player.alive && esRolZombie(player.role)) {
-                player.nextZombieClass = claseZ.id;
-                // Abrimos contenedor objeto paquetePendienteZ
-                const paquetePendienteZ = {
-                  type: "class_pending",
-                  team: "zombie",
-                  classId: claseZ.id,
-                  className: claseZ.nombre
-                }; // Cerramos contenedor objeto paquetePendienteZ
-                server.send(JSON.stringify(paquetePendienteZ));
-              } else {
-                player.zombieClass = claseZ.id;
-                player.zombieModel = claseZ.modelId;
-                player.nextZombieClass = null;
-
-                // Abrimos el contenedor objeto confirmacionClaseZ
-                const confirmacionClaseZ = {
-                  type: "class_selected",
-                  id: player.id,
-                  team: "zombie",
-                  classId: claseZ.id,
-                  modelId: claseZ.modelId
-                }; // Cerramos el contenedor objeto confirmacionClaseZ
-                this.broadcast(confirmacionClaseZ);
-              } // Cerramos condicional de cambio diferido vs inmediato (Zombie)
+              // Diferido si está jugando como zombie vivo; inmediato en cualquier otro caso
+              this.elegirClaseZombieJugador(player, claseZ, server);
             } // Cerramos condicional de validación de clase zombie
           } // Cerramos condicional de equipo en select_class
           return;

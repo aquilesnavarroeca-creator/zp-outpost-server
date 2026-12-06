@@ -172,7 +172,8 @@ export function calcularStatsJugador(player, opciones = {}) {
     speedMult *= (claseZ.speedMult || 1.0) * (1 + (mejoras.zombieSpeed || 0) * 0.04);
     gravityMult *= (claseZ.gravityMult || 1.0) * Math.max(0.70, 1 - (mejoras.zombieGravity || 0) * 0.05);
     knockbackMult *= (claseZ.knockbackMult || 1.0) * Math.max(0.45, 1 - (mejoras.zombieKnockback || 0) * 0.12);
-    regenPerSec = (mejoras.zombieRegen || 0) * 15;
+    // Regeneración: la mejora comprada (15 por nivel) + la propia de la clase (Enfermera: 1,5% de su vida inicial)
+    regenPerSec = (mejoras.zombieRegen || 0) * 15 + maxHp * (claseZ.regenPct || 0);
   } else if (rol === ROLES.NEMESIS) {
     const humanosPresentes = Math.max(1, opciones.humanCount || 1);
     maxHp = baseRol.baseHp + humanosPresentes * baseRol.hpPerHuman;
@@ -190,7 +191,7 @@ export function calcularStatsJugador(player, opciones = {}) {
     clawRange: Number(clawRange.toFixed(2)),
     clawDamage,
     maxArmorHits,
-    regenPerSec,
+    regenPerSec: Number(regenPerSec.toFixed(2)),
     canInfect: baseRol.canInfect,
     ignoreArmor: baseRol.ignoreArmor,
     hasWeapon: baseRol.hasWeapon

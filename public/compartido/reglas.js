@@ -229,7 +229,22 @@ export const CLASES_ZOMBIES = {
     gravityMult: 1.0,
     knockbackMult: 1.0,
     minLevel: 1
-  } // Cerramos el contenedor objeto zombie_clasico
+  }, // Cerramos el contenedor objeto zombie_clasico
+
+  // Abrimos el contenedor objeto de la Enfermera: misma vida que la clásica, pero se cura sola
+  zombie_enfermera: {
+    id: "zombie_enfermera",
+    nombre: "Enfermera",
+    modelId: "zombie_enfermeraout",
+    firstZombieHp: 2000,
+    infectedHp: 1000,
+    clawRange: 3.5,
+    speedMult: 1.0,
+    gravityMult: 1.0,
+    knockbackMult: 1.0,
+    regenPct: 0.015, // regenera el 1,5% de su vida inicial por segundo
+    minLevel: 3
+  } // Cerramos el contenedor objeto zombie_enfermera
 }; // Cerramos el contenedor objeto CLASES_ZOMBIES
 
 // === FIN: Clases de Humanos y Zombies ===

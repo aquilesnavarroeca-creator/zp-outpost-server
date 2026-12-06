@@ -3,7 +3,7 @@
 // Se mueven con la misma física de CS 1.6 que el cliente y siguen la red de caminos del mapa.
 // Para que parezcan personas: cada bot tiene su "perfil" (reflejos, puntería, torpeza...), solo sabe lo que ve
 // u oye (nada de ver a través de las paredes), cambia de arma y a veces se equivoca en los saltos.
-import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, CONFIG_MUNICION } from "../config.js";
+import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, CONFIG_MUNICION, CLASES_ZOMBIES_SERVIDOR } from "../config.js";
 import { simularMovimientoCS } from "./colision-bsp.js";
 import { crearNavegacionBots } from "./navegacion.js";
 import { DATOS_MAPA_ZM_FOX } from "./mapa-zm_fox.js";
@@ -49,6 +49,9 @@ export const AJUSTES_BOTS = {
   // --- Zombies
   alcanceGarra: 64,
   garraSegura: 48,
+  // --- Clases de zombie que eligen al subir de nivel (probabilidad según la clase del bot)
+  probEnfermera: { novato: 0.35, experimentado: 0.5, experto: 0.65 }, // a nivel 3 algunos eligen la Enfermera
+  cubrirseRegenSeg: [3, 5],   // la que regenera se queda más tiempo a cubierto (se cura mientras espera)
   // --- Tanda 3: tácticas de zombies (solo experimentados y expertos; el Nemesis tiene las suyas)
   cubiertaRadio: 320,         // hasta dónde buscan un lugar fuera de la vista de los humanos
   heridoCubrirse: 0.38,       // C: con menos de esta fracción de vida y bajo fuego, se cubre
@@ -522,6 +525,8 @@ export class GestorBotsZP {
         } // Cerramos condicional de AFK
         // Si estaba AFK y pasó a ser crítico (por ejemplo, quedó como último humano), vuelve en el acto
         if (critico && ahora < cerebro.afkHasta) { cerebro.afkHasta = 0; this.evento("afk_cortado_por_rol_critico"); }
+        // Al llegar a nivel 3 algunos bots eligen la Enfermera (una sola vez por bot)
+        this.revisarClaseZombie(socketFalso, cerebro);
         if (ahora < cerebro.afkHasta) {
           cerebro.mirar = null; cerebro.directo = null; cerebro.quieto = true; cerebro.objetivo = null;
         } else {
@@ -918,6 +923,22 @@ export class GestorBotsZP {
     this.aplicarCamino(cerebro, desde, camino);
     this.estadisticas.rutas.caminosDeCampo++;
   } // Cerramos método entregarDesdeCampo
+
+  // Abrimos método: al llegar a nivel 3, el bot decide una vez si juega con la Enfermera (como lo haría una persona
+  // desde el menú: se aplica al revivir o en la próxima ronda si está jugando como zombie)
+  revisarClaseZombie(socketFalso, cerebro) {
+    const p = cerebro.player;
+    if (cerebro.claseZombieDecidida) return;
+    const enfermera = CLASES_ZOMBIES_SERVIDOR.zombie_enfermera;
+    if (!enfermera || (p.level || 1) < enfermera.minLevel) return;
+    cerebro.claseZombieDecidida = true;
+    // Abrimos condicional: la elige según su clase de bot
+    if (Math.random() < (AJUSTES_BOTS.probEnfermera[cerebro.perfil.clase] || 0.5)) {
+      this.sala.elegirClaseZombieJugador(p, enfermera, socketFalso);
+      console.log(`[BOT] ${p.name} eligió la Enfermera (nivel ${p.level})`);
+      this.evento("eligio_enfermera");
+    } // Cerramos condicional de elección
+  } // Cerramos método revisarClaseZombie
 
   // Abrimos método: ¿este jugador cumple un rol del que depende la ronda? (Nemesis, primer zombie, último de su bando)
   esRolCritico(p) {
@@ -1431,7 +1452,10 @@ export class GestorBotsZP {
         && this.golpesEn(cerebro, 1, ahora) > 0 && horizontal > AJUSTES_BOTS.alcanceGarra + 30) {
         cerebro.proximaCubierta = ahora + AJUSTES_BOTS.cubrirseEnfriamientoSeg;
         const n = this.buscarCobertura(cerebro);
-        if (n >= 0) { this.irARefugio(cerebro, n, entre(AJUSTES_BOTS.cubrirseSeg), "herido"); this.manejarRefugio(cerebro, presa, ahora); return; }
+        // La que regenera (Enfermera) aprovecha para curarse: se queda más tiempo a cubierto
+        const regenera = (cerebro.player.stats && cerebro.player.stats.regenPerSec) > 0;
+        const espera = entre(regenera ? AJUSTES_BOTS.cubrirseRegenSeg : AJUSTES_BOTS.cubrirseSeg);
+        if (n >= 0) { this.irARefugio(cerebro, n, espera, "herido"); this.manejarRefugio(cerebro, presa, ahora); return; }
       }
       // B: en la boca de un bunker, bajo fuego y sin avanzar, mientras quedan humanos sueltos → rota a otra presa
       if (tactico && !cerebro.empujandoAsedio && presaEnBunker && this.humanosAfuera > 0 && horizontal < 450
