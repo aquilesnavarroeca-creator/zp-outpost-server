@@ -35,7 +35,8 @@ export const AJUSTES_BOTS = {
   alcanceGarra: 64,
   pausaGarraSeg: 0.85, pausaGarraNemesisSeg: 0.7,
   aciertoGarra: 0.8,
-  olfatoSeg: [7, 14],         // cada tanto "huelen" más o menos dónde hay humanos (con error)
+  olfatoSeg: [7, 14],
+  castigoGrupo: 260,          // los zombies prefieren humanos solos: cada compañero cerca "suma" esta distancia         // cada tanto "huelen" más o menos dónde hay humanos (con error)
   errorOlfato: 260,
   empujeBala: 190,
   // --- Zombies entrando a los bunkers
@@ -43,9 +44,9 @@ export const AJUSTES_BOTS = {
   distanciaSaltos: 700,       // empiezan a saltar cuando el humano que ven está a menos de esto
   // --- Equilibrio de rondas: si los zombies ganan seguido, los bots zombies juegan un poco peor y los humanos
   // un poco mejor (y al revés), para que las rondas queden parejas. 0 = sin ayuda; positivo = ayuda a los humanos
-  equilibrioInicial: { infection: 0.6, nemesis: 0 },
+  equilibrioInicial: { infection: 0.3, nemesis: -0.4 },
   equilibrioPaso: 0.2,
-  equilibrioRango: [-1, 1.5],
+  equilibrioRango: [-1.5, 1.5],
   // --- Errores humanos (todos)
   probAFK: 0.12,              // probabilidad por ronda de quedarse AFK un rato
   afkDuracionSeg: [8, 25],
@@ -62,7 +63,7 @@ export const AJUSTES_BOTS = {
 export const CLASES_BOT = {
   // Jugador nuevo: reacciona tarde, vacía el cargador, duda en la cuenta regresiva, va derecho como zombie
   novato: {
-    parte: 0.32, reaccion: [0.6, 0.9], punteria: [0.55, 0.75], probCabeza: 0.04,
+    parte: 0.2, reaccion: [0.6, 0.9], punteria: [0.55, 0.75], probCabeza: 0.04,
     rafaga: [22, 30], pausaRafaga: [0.4, 0.9], gatillo: [1.0, 1.12], rematador: 0, cambiaRapido: false,
     escalona: false, kiting: 0, panico: 0.35, presionPunteria: 0.6, dudaCountdown: [2.5, 6], bunker: "malo",
     torpezaH: [0.08, 0.15], torpezaZ: [0.08, 0.15], saltarin: 0, zigzag: 0, ruidoCamino: [0, 0.05], rodea: false,
@@ -71,7 +72,7 @@ export const CLASES_BOT = {
   },
   // Jugador habitual: busca bunker enseguida, cambia a la Deagle, hace kiting básico, rodea como zombie
   experimentado: {
-    parte: 0.45, reaccion: [0.3, 0.45], punteria: [0.85, 1.05], probCabeza: 0.12,
+    parte: 0.35, reaccion: [0.3, 0.45], punteria: [0.85, 1.05], probCabeza: 0.12,
     rafaga: [6, 13], pausaRafaga: [0.2, 0.6], gatillo: [1.0, 1.3], rematador: 0.6, cambiaRapido: true,
     escalona: false, kiting: 220, panico: 0.15, presionPunteria: 0.7, dudaCountdown: [0, 0.8], bunker: "normal",
     torpezaH: [0.02, 0.06], torpezaZ: [0.03, 0.08], saltarin: 0.55, zigzag: 16, ruidoCamino: [0.15, 0.6], rodea: true,
@@ -80,7 +81,7 @@ export const CLASES_BOT = {
   },
   // Veterano: mejores bunkers en grupo, ráfagas cortas a la cabeza, escalona recargas, oleadas y flanqueos como zombie
   experto: {
-    parte: 0.23, reaccion: [0.18, 0.28], punteria: [1.1, 1.25], probCabeza: 0.22,
+    parte: 0.45, reaccion: [0.18, 0.28], punteria: [1.1, 1.25], probCabeza: 0.22,
     rafaga: [3, 5], pausaRafaga: [0.2, 0.45], gatillo: [1.0, 1.15], rematador: 0.9, cambiaRapido: true,
     escalona: true, kiting: 320, panico: 0, presionPunteria: 0.85, dudaCountdown: [0, 0.2], bunker: "mejor",
     torpezaH: [0.01, 0.03], torpezaZ: [0.02, 0.05], saltarin: 0.9, zigzag: 28, ruidoCamino: [0.3, 0.7], rodea: true,
@@ -478,15 +479,18 @@ export class GestorBotsZP {
     const humanosCerca = (v) => todos.filter((t) => t !== v && Math.hypot(t.o[0] - v.o[0], t.o[1] - v.o[1]) < 300).length;
     // Nemesis: va a donde hay grupos
     if (p.role === ROLES.NEMESIS) return lista.slice().sort((x, y) => (x.d - 150 * humanosCerca(x)) - (y.d - 150 * humanosCerca(y)))[0];
-    // Zombie experto: busca al aislado o al novato distraído
-    if (cerebro.perfil.flanquea) {
-      const puntaje = (v) => {
-        const c = this.cerebroDe(v.jugador);
-        return v.d - (humanosCerca(v) === 0 ? 300 : 0) - (c && c.perfil.clase === "novato" ? 150 : 0);
-      };
-      return lista.slice().sort((x, y) => puntaje(x) - puntaje(y))[0];
-    }
-    return lista[0];
+    // Zombies: prefieren el bunker o la zona donde hay MENOS humanos (el novato a medias: igual tira al más cercano)
+    const castigo = AJUSTES_BOTS.castigoGrupo * (cerebro.perfil.clase === "novato" ? 0.4 : 1);
+    const puntaje = (v) => {
+      const c = this.cerebroDe(v.jugador);
+      let valor = v.d + castigo * humanosCerca(v);
+      // El experto además busca al aislado o al novato distraído
+      if (cerebro.perfil.flanquea) valor -= (humanosCerca(v) === 0 ? 300 : 0) + (c && c.perfil.clase === "novato" ? 150 : 0);
+      return valor;
+    };
+    const elegido = lista.slice().sort((x, y) => puntaje(x) - puntaje(y))[0];
+    if (lista.length > 1 && humanosCerca(elegido) < humanosCerca(lista[0])) this.evento("zombie_elige_zona_con_menos_humanos");
+    return elegido;
   } // Cerramos método elegirObjetivo
 
   // Abrimos método: el recuerdo más reciente (visto u oído) de un enemigo
@@ -655,7 +659,8 @@ export class GestorBotsZP {
     // --- Kiting: si un zombie se le viene encima fuera del bunker (o es el Nemesis), retrocede disparando
     const enPuesto = cerebro.puesto >= 0 && Math.hypot(nav.punto(cerebro.puesto)[0] - cerebro.est.origen[0], nav.punto(cerebro.puesto)[1] - cerebro.est.origen[1]) < 30;
     const contraNemesis = objetivo && objetivo.jugador.role === ROLES.NEMESIS;
-    const distanciaKite = perfil.kiting * (contraNemesis ? 1.6 : 1);
+    // (si los zombies vienen perdiendo, los humanos se confían y se alejan menos)
+    const distanciaKite = perfil.kiting * (contraNemesis ? 1.6 : 1) * Math.min(1, 1 + 0.3 * this.equilibrio);
     if (objetivo && perfil.kiting > 0 && objetivo.d < distanciaKite && (!enPuesto || (contraNemesis && perfil.clase === "experto"))) {
       if (ahora >= cerebro.kiteEn) {
         cerebro.kiteEn = ahora + 0.6;
@@ -998,7 +1003,17 @@ export class GestorBotsZP {
       if (humanos.length) {
         // Sigue el rastro del mismo humano y cada vez lo "huele" con más precisión
         let elegido = humanos.find((j) => j.id === cerebro.rastroId);
-        if (!elegido) { elegido = humanos[Math.floor(Math.random() * humanos.length)]; cerebro.rastroId = elegido.id; cerebro.errorRastro = AJUSTES_BOTS.errorOlfato; }
+        if (!elegido) {
+          // Elige la presa del rastro: la zona con menos humanos (si están igual, la más cercana); algo de azar
+          const yoAhora = cerebro.est.origen;
+          const posiciones = humanos.map((j) => ({ j, o: this.origenDe(j) }));
+          const castigo = AJUSTES_BOTS.castigoGrupo * (perfil.clase === "novato" ? 0.4 : 1) * 1.5;
+          const puntaje = (h) => Math.hypot(h.o[0] - yoAhora[0], h.o[1] - yoAhora[1])
+            + castigo * posiciones.filter((x) => x !== h && Math.hypot(x.o[0] - h.o[0], x.o[1] - h.o[1]) < 350).length
+            + azar(0, 250);
+          elegido = posiciones.sort((a, b) => puntaje(a) - puntaje(b))[0].j;
+          cerebro.rastroId = elegido.id; cerebro.errorRastro = AJUSTES_BOTS.errorOlfato;
+        }
         cerebro.errorRastro = Math.max(40, (cerebro.errorRastro || AJUSTES_BOTS.errorOlfato) * 0.6);
         cerebro.olfatoEn = ahora + entre(AJUSTES_BOTS.olfatoSeg) * 0.6 * (1 + 0.6 * Math.max(0, this.equilibrio));
         const h = this.origenDe(elegido);
@@ -1236,7 +1251,7 @@ export class GestorBotsZP {
     const p = cerebro.player;
     const perfil = cerebro.perfil;
     const velocidad = 250 * ((p.stats && p.stats.speedMult) || 1) * perfil.velocidad * (cerebro.caminando ? 0.52 : 1)
-      * (esRolZombie(p.role) ? 1 - 0.12 * Math.max(0, this.equilibrio) : 1);
+      * (esRolZombie(p.role) ? 1 - 0.12 * Math.max(0, this.equilibrio) + 0.08 * Math.max(0, -this.equilibrio) : 1);
     let restante = velocidad * dt;
     let mirarA = null;
     let movido = false;
@@ -1413,7 +1428,11 @@ export class GestorBotsZP {
       }, dt / 2);
       if (saltar && !est.enSuelo) tf.despego = true;
       // Caminando (caídas) nadie atraviesa a nadie; en el aire de un salto lo dejamos pasar y al caer se acomoda
-      if (!tf.salto && this.bloqueaJugador(cerebro, antes, o, est.agachadoReal)) { o[0] = antes[0]; o[1] = antes[1]; est.vel[0] = est.vel[1] = 0; }
+      // (entre zombies no se traban en los escalones y bajadas: si no, en una entrada angosta se forma un tapón eterno)
+      if (!tf.salto) {
+        const tapon = this.bloqueaJugador(cerebro, antes, o, est.agachadoReal);
+        if (tapon && !(esRolZombie(p.role) && esRolZombie(tapon.role))) { o[0] = antes[0]; o[1] = antes[1]; est.vel[0] = est.vel[1] = 0; }
+      }
       if (tf.salto && this.chocaConJugador(cerebro, o, est.agachadoReal)) tf.choco = true;
     }
     const h = Math.hypot(b[0] - o[0], b[1] - o[1]);
