@@ -1034,6 +1034,8 @@ export class ZombieRoom extends DurableObject {
               const equiparAhora = msg.equipNow !== false;
               if (player.stats && player.stats.hasWeapon && player.alive && equiparAhora) {
                 player.weapon = armaElegida.id;
+                // Igual que en weapon_switch: un instante en que se lo ve sacando el arma
+                player.cambioHasta = Date.now() / 1000 + 0.6;
 
                 // Abrimos el contenedor objeto paqueteCambioArma para avisar a toda la sala
                 const paqueteCambioArma = {
@@ -1220,6 +1222,8 @@ export class ZombieRoom extends DurableObject {
         if (msg.type === "zombie_swing") {
           // Abrimos condicional: validamos que pertenezca al bando Zombie y esté vivo
           if (esRolZombie(player.role) && player.alive) {
+            // Momento del último zarpazo (el Nemesis que ataca se delata en la oscuridad)
+            player.ultimoAtaqueEn = Date.now() / 1000;
             // Abrimos el contenedor objeto paqueteSwing incluyendo si el zarpazo fue al aire
             const paqueteSwing = {
               type: "zombie_swing",
