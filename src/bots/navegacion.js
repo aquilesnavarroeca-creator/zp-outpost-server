@@ -176,6 +176,10 @@ export function crearNavegacionBots(datosMapa) {
   // (+1: los puntos están redondeados al entero y así el casco no queda rozando el piso)
   const centroNodo = (n) => [pos[n * 3], pos[n * 3 + 1], pos[n * 3 + 2] + (agachados[n] ? 18 : 36) + 1];
 
+  // Tipos de tramo: 0 caminando, 2 agachado, 1/3/4 salto (sin carrera / con 40 / con 80 unidades de carrera)
+  const esSalto = (t) => t === 1 || t === 3 || t === 4;
+  const carreraDe = (t) => (t === 3 ? 40 : t === 4 ? 80 : 0);
+
   // Abrimos función A*: devuelve la lista de puntos desde "desde" hasta "hasta" (o null)
   // opciones.semilla + opciones.ruido: cada bot "prefiere" caminos un poco distintos (no van en fila india)
   // opciones.evitar: Set de puntos que ya usan otros (se recargan para que se abran y rodeen)
@@ -220,10 +224,12 @@ export function crearNavegacionBots(datosMapa) {
         const v = destinos[k];
         if (cerrado[v]) continue;
         const largo = Math.hypot(pos[v * 3] - pos[n * 3], pos[v * 3 + 1] - pos[n * 3 + 1], pos[v * 3 + 2] - pos[n * 3 + 2]);
-        let costo = largo + (tipos[k] ? 24 : 0);
+        // Saltar cuesta más que caminar (se arriesga a caer y hay que esperar turno): solo saltan si ahorran bastante
+        let costo = esSalto(tipos[k]) ? largo * 1.4 + 70 + carreraDe(tipos[k]) * 0.5 : largo * (tipos[k] === 2 ? 1.3 : 1);
         if (ruido) costo += largo * ruido * ((Math.imul(v + 1, 2654435761) ^ semilla) >>> 0) / 4294967296;
         if (evitar && evitar.has(v)) costo += 70;
         if (opciones.prohibir && opciones.prohibir.has(v)) costo += 600;
+        if (opciones.tramosProhibidos && opciones.tramosProhibidos.has(n * 65536 + v)) continue;
         const ng = g[n] + costo;
         if (ng < g[v]) { g[v] = ng; previo[v] = n; empujar(v, ng + h(v)); }
       } // Cerramos bucle de vecinos
@@ -252,5 +258,5 @@ export function crearNavegacionBots(datosMapa) {
   let pisoPrincipal = Infinity;
   for (let n = 0; n < cantidad; n++) pisoPrincipal = Math.min(pisoPrincipal, pos[n * 3 + 2]);
 
-  return { escala, pisoPrincipal, col, seVen, nodoCercano, nodosCerca, buscarCamino, tipoTramo, punto, centroNodo, esAgachado, cantidad, spawns, bunkers, aMundo, desdeMundo };
+  return { escala, esSalto, carreraDe, pisoPrincipal, col, seVen, nodoCercano, nodosCerca, buscarCamino, tipoTramo, punto, centroNodo, esAgachado, cantidad, spawns, bunkers, aMundo, desdeMundo };
 } // Cerramos la función crearNavegacionBots

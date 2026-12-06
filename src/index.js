@@ -642,6 +642,8 @@ export class ZombieRoom extends DurableObject {
     }; // Cerramos el contenedor objeto paqueteFin
 
     this.broadcast(paqueteFin);
+    // Los bots ajustan su nivel para que las rondas queden parejas
+    this.bots.alTerminarRonda(ganador);
     console.log(`[ZP] Fin de ronda (${this.roundMode}). Ganador: ${ganador} (${motivo})`);
   } // Cerramos el método finalizarRonda
 
