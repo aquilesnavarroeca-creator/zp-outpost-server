@@ -69,8 +69,11 @@ export function crearNavegacionBots(datosMapa) {
   const offsets = decodificar(nv.offsets, Uint32Array);
   const destinos = decodificar(nv.destinos, Uint16Array);
   const tipos = decodificar(nv.tipos, Uint8Array);
+  const agachados = decodificar(nv.agachados, Uint8Array);
   const cantidad = pos.length / 3;
   const spawns = nv.spawns.slice();
+  // Bunkers: { ancla, nodos[], altura, entradas, cupo } ordenados del mejor al peor escondite
+  const bunkers = nv.bunkers || [];
 
   // Grilla para encontrar rápido el punto más cercano
   const CELDA = 64;
@@ -83,7 +86,7 @@ export function crearNavegacionBots(datosMapa) {
     grilla.get(k).push(i);
   } // Cerramos bucle de armado de la grilla
 
-  // Abrimos función: punto de la red más cercano a una posición (origen del casco en unidades)
+  // Abrimos función: punto de la red más cercano a una posición (x, y, altura de los PIES, en unidades)
   function nodoCercano(x, y, z) {
     let mejor = -1, mejorD = Infinity;
     // Abrimos bucle por radios crecientes de celdas
@@ -111,7 +114,11 @@ export function crearNavegacionBots(datosMapa) {
     return mejor;
   } // Cerramos función nodoCercano
 
+  // Los puntos guardan la altura de los pies; centroNodo da el origen del casco (parado 36, agachado 18)
   const punto = (n) => [pos[n * 3], pos[n * 3 + 1], pos[n * 3 + 2]];
+  const esAgachado = (n) => agachados[n] === 1;
+  // (+1: los puntos están redondeados al entero y así el casco no queda rozando el piso)
+  const centroNodo = (n) => [pos[n * 3], pos[n * 3 + 1], pos[n * 3 + 2] + (agachados[n] ? 18 : 36) + 1];
 
   // Abrimos función A*: devuelve la lista de puntos desde "desde" hasta "hasta" (o null)
   function buscarCamino(desde, hasta) {
@@ -139,12 +146,16 @@ export function crearNavegacionBots(datosMapa) {
     };
     g[desde] = 0;
     empujar(desde, h(desde));
+    // Si no se puede llegar, devolvemos el camino al punto alcanzable más cercano al destino
+    let masCerca = desde, masCercaH = h(desde);
     // Abrimos bucle principal del A*
     while (monticulo.length) {
       const n = sacar();
       if (cerrado[n]) continue;
       if (n === hasta) break;
       cerrado[n] = 1;
+      const hn = h(n);
+      if (hn < masCercaH) { masCercaH = hn; masCerca = n; }
       // Abrimos bucle de vecinos
       for (let k = offsets[n]; k < offsets[n + 1]; k++) {
         const v = destinos[k];
@@ -154,24 +165,26 @@ export function crearNavegacionBots(datosMapa) {
         if (ng < g[v]) { g[v] = ng; previo[v] = n; empujar(v, ng + h(v)); }
       } // Cerramos bucle de vecinos
     } // Cerramos bucle principal del A*
-    if (previo[hasta] < 0) return null;
+    const final = previo[hasta] >= 0 ? hasta : masCerca;
+    if (final === desde) return [];
     const camino = [];
-    for (let n = hasta; n !== desde; n = previo[n]) camino.push(n);
+    for (let n = final; n !== desde; n = previo[n]) camino.push(n);
     camino.reverse();
     return camino;
   } // Cerramos función buscarCamino
 
-  // Abrimos función: ¿el tramo de "a" a "b" necesita salto?
-  function tramoConSalto(a, b) {
+  // Abrimos función: tipo del tramo de "a" a "b" (0 caminando, 1 salto, 2 agachado, -1 no hay tramo directo)
+  function tipoTramo(a, b) {
+    if (a < 0) return -1;
     for (let k = offsets[a]; k < offsets[a + 1]; k++) {
-      if (destinos[k] === b) return tipos[k] === 1;
+      if (destinos[k] === b) return tipos[k];
     }
-    return false;
-  } // Cerramos función tramoConSalto
+    return -1;
+  } // Cerramos función tipoTramo
 
   // Abrimos funciones de conversión entre el mundo del juego y las unidades del mapa
   const aMundo = (o) => ({ x: o[0] * escala, y: o[2] * escala, z: -o[1] * escala });
   const desdeMundo = (x, y, z) => [x / escala, -z / escala, y / escala];
 
-  return { escala, col, seVen, nodoCercano, buscarCamino, tramoConSalto, punto, cantidad, spawns, aMundo, desdeMundo };
+  return { escala, col, seVen, nodoCercano, buscarCamino, tipoTramo, punto, centroNodo, esAgachado, cantidad, spawns, bunkers, aMundo, desdeMundo };
 } // Cerramos la función crearNavegacionBots
