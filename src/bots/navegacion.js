@@ -74,18 +74,32 @@ export function crearNavegacionBots(datosMapa) {
     return true;
   } // Cerramos función cruzaCaja
 
-  // Abrimos función: línea de visión entre dos puntos (muestreamos cada 6 unidades + paredes que son entidades)
+  // Abrimos función: ¿el segmento p1→p2 cruza algo sólido en el árbol visual? (recorrido exacto, como el motor:
+  // no se "cuela" por paredes finitas como pasaba al tomar muestras)
+  function segmentoLibre(n, x1, y1, z1, x2, y2, z2) {
+    // Abrimos bucle (iteramos mientras el segmento quede de un solo lado; recursión solo al cortar un plano)
+    while (n >= 0) {
+      const p = nodos0[n * 3];
+      const nx = planos[p * 4], ny = planos[p * 4 + 1], nz = planos[p * 4 + 2], d = planos[p * 4 + 3];
+      const t1 = nx * x1 + ny * y1 + nz * z1 - d;
+      const t2 = nx * x2 + ny * y2 + nz * z2 - d;
+      if (t1 >= 0 && t2 >= 0) { n = nodos0[n * 3 + 1]; continue; }
+      if (t1 < 0 && t2 < 0) { n = nodos0[n * 3 + 2]; continue; }
+      const f = t1 / (t1 - t2);
+      const mx = x1 + (x2 - x1) * f, my = y1 + (y2 - y1) * f, mz = z1 + (z2 - z1) * f;
+      const cerca = t1 >= 0 ? nodos0[n * 3 + 1] : nodos0[n * 3 + 2];
+      const lejos = t1 >= 0 ? nodos0[n * 3 + 2] : nodos0[n * 3 + 1];
+      if (!segmentoLibre(cerca, x1, y1, z1, mx, my, mz)) return false;
+      n = lejos; x1 = mx; y1 = my; z1 = mz;
+    } // Cerramos bucle
+    const contenido = hojas0[-(n + 1)];
+    return contenido !== -2 && contenido !== -6;
+  } // Cerramos función segmentoLibre
+
+  // Abrimos función: línea de visión entre dos puntos (árbol del mapa + paredes que son entidades)
   function seVen(a, b) {
     for (const caja of cajasVista) if (cruzaCaja(a, b, caja)) return false;
-    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
-    const largo = Math.hypot(dx, dy, dz);
-    const pasos = Math.max(1, Math.ceil(largo / 6));
-    // Abrimos bucle de muestras sobre el segmento
-    for (let i = 1; i < pasos; i++) {
-      const t = i / pasos;
-      if (puntoSolido(a[0] + dx * t, a[1] + dy * t, a[2] + dz * t)) return false;
-    } // Cerramos bucle de muestras
-    return true;
+    return segmentoLibre(raiz0, a[0], a[1], a[2], b[0], b[1], b[2]);
   } // Cerramos función seVen
 
   // --- Red de caminos
@@ -140,6 +154,23 @@ export function crearNavegacionBots(datosMapa) {
   } // Cerramos función nodoCercano
 
   // Los puntos guardan la altura de los pies; centroNodo da el origen del casco (parado 36, agachado 18)
+  // Abrimos función: puntos de la red a menos de "radio" (horizontal) y "alto" (vertical) de una posición de pies
+  function nodosCerca(x, y, z, radio, alto = 60) {
+    const lista = [];
+    const r = Math.ceil(radio / CELDA);
+    const cx = Math.floor(x / CELDA), cy = Math.floor(y / CELDA);
+    for (let i = cx - r; i <= cx + r; i++) {
+      for (let j = cy - r; j <= cy + r; j++) {
+        for (const n of grilla.get(`${i},${j}`) || []) {
+          const d = Math.hypot(pos[n * 3] - x, pos[n * 3 + 1] - y);
+          if (d <= radio && Math.abs(pos[n * 3 + 2] - z) <= alto) lista.push([n, d]);
+        }
+      }
+    }
+    lista.sort((p, q) => p[1] - q[1]);
+    return lista.map((e) => e[0]);
+  } // Cerramos función nodosCerca
+
   const punto = (n) => [pos[n * 3], pos[n * 3 + 1], pos[n * 3 + 2]];
   const esAgachado = (n) => agachados[n] === 1;
   // (+1: los puntos están redondeados al entero y así el casco no queda rozando el piso)
@@ -221,5 +252,5 @@ export function crearNavegacionBots(datosMapa) {
   let pisoPrincipal = Infinity;
   for (let n = 0; n < cantidad; n++) pisoPrincipal = Math.min(pisoPrincipal, pos[n * 3 + 2]);
 
-  return { escala, pisoPrincipal, col, seVen, nodoCercano, buscarCamino, tipoTramo, punto, centroNodo, esAgachado, cantidad, spawns, bunkers, aMundo, desdeMundo };
+  return { escala, pisoPrincipal, col, seVen, nodoCercano, nodosCerca, buscarCamino, tipoTramo, punto, centroNodo, esAgachado, cantidad, spawns, bunkers, aMundo, desdeMundo };
 } // Cerramos la función crearNavegacionBots
