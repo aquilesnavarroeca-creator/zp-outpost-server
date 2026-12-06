@@ -104,6 +104,8 @@ export class ZombieRoom extends DurableObject {
 
   // Abrimos el método auxiliar que asigna un rol al jugador, aplica clases pendientes y recalcula stats
   aplicarRolJugador(player, nuevoRol, opciones = {}) {
+    // Marcamos si es el primer zombie de la ronda (los bots no lo dejan AFK: sin él la ronda no arranca)
+    player.esPrimerZombie = Boolean(opciones.isFirstZombie) && esRolZombie(nuevoRol);
     // Abrimos condicional: aplicamos la clase pendiente al cambiar de rol, revivir o iniciar ronda
     if (esRolHumano(nuevoRol) && player.nextHumanClass) {
       const clasePendienteH = obtenerClaseHumana(player.nextHumanClass);
@@ -1082,6 +1084,8 @@ export class ZombieRoom extends DurableObject {
             // Abrimos condicional: si encontramos un arma válida y distinta a la actual, sincronizamos el cambio
             if (armaObjetivo && player.weapon !== armaObjetivo.id) {
               player.weapon = armaObjetivo.id;
+              // Ventana en la que se lo ve sacando el arma (señal visible que aprovechan los zombies expertos)
+              player.cambioHasta = Date.now() / 1000 + 0.6;
 
               // Abrimos el contenedor objeto paqueteCambioArma para sincronizar a toda la sala
               const paqueteCambioArma = {
@@ -1179,6 +1183,8 @@ export class ZombieRoom extends DurableObject {
             }; // Cerramos el contenedor objeto paqueteDisparoVisual
 
             this.broadcast(paqueteDisparoVisual, server);
+            // Momento del último disparo (los zombies expertos notan a quien lleva rato sin disparar)
+            player.ultimoDisparoEn = Date.now() / 1000;
             // Los bots zombies oyen los disparos (así encuentran a quien se esconde, sin ver a través de las paredes)
             this.bots.oirDisparo(player);
           } // Cerramos condicional de validación de rol con arma
@@ -1196,6 +1202,8 @@ export class ZombieRoom extends DurableObject {
               id: player.id,
               weapon: armaUsada.id
             }; // Cerramos el contenedor objeto paqueteRecargaVisual
+            // Hasta cuándo se lo ve recargando (se oye y se ve: información legítima para los zombies)
+            player.recargandoHasta = Date.now() / 1000 + (armaUsada.reloadTime || 2.4);
 
             this.broadcast(paqueteRecargaVisual, server);
           } // Cerramos condicional de validación de rol con arma

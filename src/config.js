@@ -39,7 +39,8 @@ import {
   obtenerClaseHumana,
   obtenerClaseZombie,
   crearLoadoutInicial,
-  obtenerArmaActivaDeLoadout
+  obtenerArmaActivaDeLoadout,
+  CONFIG_MUNICION
 } from "../public/compartido/reglas.js";
 
 // Reexportamos todo para que el resto del servidor siga importando desde ./config.js
@@ -56,7 +57,8 @@ export {
   obtenerClaseHumana,
   obtenerClaseZombie,
   crearLoadoutInicial,
-  obtenerArmaActivaDeLoadout
+  obtenerArmaActivaDeLoadout,
+  CONFIG_MUNICION
 };
 
 // Alias con los nombres que ya usaba el servidor (apuntan a los mismos objetos compartidos)

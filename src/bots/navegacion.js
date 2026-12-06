@@ -180,67 +180,275 @@ export function crearNavegacionBots(datosMapa) {
   const esSalto = (t) => t === 1 || t === 3 || t === 4;
   const carreraDe = (t) => (t === 3 ? 40 : t === 4 ? 80 : 0);
 
-  // Abrimos función A*: devuelve la lista de puntos desde "desde" hasta "hasta" (o null)
+  // === Búsqueda de rutas (A*) que se puede pausar entre ticks ===
+  // En Cloudflare el reloj no avanza mientras corre el código, así que el "presupuesto" de cada tick se mide
+  // en puntos expandidos, no en milisegundos (en pruebas: ~4.500 puntos ≈ 1 ms).
+  // Solo hay UNA búsqueda A* activa a la vez: usa arreglos compartidos que se reutilizan con un número de
+  // "generación" (así no se crean tres arreglos de 7.138 elementos en cada búsqueda).
+  const gCompartido = new Float32Array(cantidad);
+  const previoCompartido = new Int32Array(cantidad);
+  const genVisto = new Uint32Array(cantidad);   // en qué búsqueda se tocó cada punto por última vez
+  const genCerrado = new Uint32Array(cantidad); // en qué búsqueda se cerró cada punto
+  let generacion = 0;
+
+  // Abrimos la clase Monticulo: cola de prioridad (montículo binario) con arreglos que se reutilizan
+  class Monticulo {
+    // Abrimos el constructor
+    constructor() {
+      this.claves = [];
+      this.nodos = [];
+    } // Cerramos el constructor
+
+    vaciar() {
+      this.claves.length = 0;
+      this.nodos.length = 0;
+    }
+
+    get largo() {
+      return this.nodos.length;
+    }
+
+    // Abrimos método que agrega un punto con su prioridad
+    empujar(n, f) {
+      const c = this.claves, d = this.nodos;
+      c.push(f); d.push(n);
+      let i = d.length - 1;
+      // Abrimos bucle: sube el elemento mientras tenga menor prioridad que su padre
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (c[p] <= c[i]) break;
+        // Intercambio con variables sueltas (sin crear arreglos temporales que después limpia el recolector)
+        const tc = c[p]; c[p] = c[i]; c[i] = tc;
+        const td = d[p]; d[p] = d[i]; d[i] = td;
+        i = p;
+      } // Cerramos bucle de subida
+    } // Cerramos método empujar
+
+    // Abrimos método que saca el punto de menor prioridad
+    sacar() {
+      const c = this.claves, d = this.nodos;
+      const arriba = d[0];
+      const ultC = c.pop(), ultD = d.pop();
+      // Abrimos condicional: si quedan elementos, reacomodamos el montículo
+      if (d.length) {
+        c[0] = ultC; d[0] = ultD;
+        let i = 0;
+        // Abrimos bucle: baja el elemento mientras algún hijo tenga menor prioridad
+        for (;;) {
+          const a = i * 2 + 1, b = a + 1;
+          let m = i;
+          if (a < d.length && c[a] < c[m]) m = a;
+          if (b < d.length && c[b] < c[m]) m = b;
+          if (m === i) break;
+          const tc = c[m]; c[m] = c[i]; c[i] = tc;
+          const td = d[m]; d[m] = d[i]; d[i] = td;
+          i = m;
+        } // Cerramos bucle de bajada
+      } // Cerramos condicional de reacomodo
+      return arriba;
+    } // Cerramos método sacar
+  } // Cerramos la clase Monticulo
+  const monticuloCompartido = new Monticulo();
+
+  // Abrimos función: costo de recorrer el tramo k (de n a v), igual para A* y para los campos de distancia
+  function costoTramo(n, v, k) {
+    const largo = Math.hypot(pos[v * 3] - pos[n * 3], pos[v * 3 + 1] - pos[n * 3 + 1], pos[v * 3 + 2] - pos[n * 3 + 2]);
+    // Saltar cuesta más que caminar (se arriesga a caer y hay que esperar turno): solo saltan si ahorran bastante
+    return esSalto(tipos[k]) ? largo * 1.4 + 70 + carreraDe(tipos[k]) * 0.5 : largo * (tipos[k] === 2 ? 1.3 : 1);
+  } // Cerramos función costoTramo
+
+  // Abrimos función: ¿este tramo está prohibido ahora? (saltos que fallaron varias veces; vencen solos)
+  function tramoProhibido(opciones, n, v) {
+    const mapa = opciones.tramosProhibidos;
+    if (!mapa) return false;
+    const vence = mapa.get(n * 65536 + v);
+    return vence !== undefined && vence > (opciones.ahora || 0);
+  } // Cerramos función tramoProhibido
+
+  // Abrimos función: prepara una búsqueda A* (todavía no recorre nada)
   // opciones.semilla + opciones.ruido: cada bot "prefiere" caminos un poco distintos (no van en fila india)
   // opciones.evitar: Set de puntos que ya usan otros (se recargan para que se abran y rodeen)
-  function buscarCamino(desde, hasta, opciones = {}) {
-    const semilla = opciones.semilla || 0, ruido = opciones.ruido || 0, evitar = opciones.evitar || null;
-    if (desde < 0 || hasta < 0) return null;
-    if (desde === hasta) return [hasta];
-    const g = new Float32Array(cantidad).fill(Infinity);
-    const previo = new Int32Array(cantidad).fill(-1);
-    const cerrado = new Uint8Array(cantidad);
+  // opciones.prohibir: Set de puntos donde se trabó hace poco (muy caros)
+  // opciones.tramosProhibidos + opciones.ahora: Map tramo → hasta cuándo está prohibido
+  function crearBusqueda(desde, hasta, opciones = {}) {
+    return { desde, hasta, opciones, gen: 0, terminada: false, camino: null, masCerca: desde, masCercaH: Infinity, expandidos: 0 };
+  } // Cerramos función crearBusqueda
+
+  // Abrimos función: avanza una búsqueda hasta "maximo" puntos expandidos; devuelve cuántos usó
+  function avanzarBusqueda(b, maximo) {
+    if (b.terminada) return 0;
+    const { desde, hasta, opciones } = b;
+    // Abrimos condicional: casos triviales
+    if (desde < 0 || hasta < 0) { b.terminada = true; b.camino = null; return 0; }
+    if (desde === hasta) { b.terminada = true; b.camino = [hasta]; return 0; }
+    // Cerramos condicional de casos triviales
     const hx = pos[hasta * 3], hy = pos[hasta * 3 + 1], hz = pos[hasta * 3 + 2];
-    const h = (n) => Math.hypot(pos[n * 3] - hx, pos[n * 3 + 1] - hy, pos[n * 3 + 2] - hz);
-    // Cola de prioridad simple (montículo binario)
-    const monticulo = [];
-    const empujar = (n, f) => {
-      monticulo.push([f, n]);
-      let i = monticulo.length - 1;
-      while (i > 0) { const p = (i - 1) >> 1; if (monticulo[p][0] <= monticulo[i][0]) break; [monticulo[p], monticulo[i]] = [monticulo[i], monticulo[p]]; i = p; }
-    };
-    const sacar = () => {
-      const top = monticulo[0]; const ult = monticulo.pop();
-      if (monticulo.length) {
-        monticulo[0] = ult; let i = 0;
-        for (;;) { const a = i * 2 + 1, b = a + 1; let m = i; if (a < monticulo.length && monticulo[a][0] < monticulo[m][0]) m = a; if (b < monticulo.length && monticulo[b][0] < monticulo[m][0]) m = b; if (m === i) break; [monticulo[m], monticulo[i]] = [monticulo[i], monticulo[m]]; i = m; }
-      }
-      return top[1];
-    };
-    g[desde] = 0;
-    empujar(desde, h(desde));
-    // Si no se puede llegar, devolvemos el camino al punto alcanzable más cercano al destino
-    let masCerca = desde, masCercaH = h(desde);
-    // Abrimos bucle principal del A*
-    while (monticulo.length) {
-      const n = sacar();
-      if (cerrado[n]) continue;
-      if (n === hasta) break;
-      cerrado[n] = 1;
+    // Heurística "ponderada": empuja la búsqueda hacia el destino (recorre muchos menos puntos a cambio de
+    // caminos apenas más largos; con el ruido personal de cada bot no se nota)
+    const peso = opciones.pesoHeuristica || 1;
+    const h = (n) => peso * Math.hypot(pos[n * 3] - hx, pos[n * 3 + 1] - hy, pos[n * 3 + 2] - hz);
+    // Abrimos condicional: si es nueva (o si otra búsqueda le pisó los arreglos compartidos) arranca de cero
+    if (b.gen !== generacion || b.gen === 0) {
+      generacion++;
+      b.gen = generacion;
+      monticuloCompartido.vaciar();
+      gCompartido[desde] = 0;
+      previoCompartido[desde] = -1;
+      genVisto[desde] = b.gen;
+      monticuloCompartido.empujar(desde, h(desde));
+      b.masCerca = desde;
+      b.masCercaH = h(desde);
+    } // Cerramos condicional de inicio
+    const semilla = opciones.semilla || 0, ruido = opciones.ruido || 0, evitar = opciones.evitar || null, prohibir = opciones.prohibir || null;
+    const gen = b.gen;
+    let usados = 0;
+    let llego = false;
+    // Abrimos bucle principal del A* (se corta al agotar el presupuesto)
+    while (monticuloCompartido.largo && usados < maximo) {
+      const n = monticuloCompartido.sacar();
+      if (genCerrado[n] === gen) continue;
+      if (n === hasta) { llego = true; break; }
+      genCerrado[n] = gen;
+      usados++;
       const hn = h(n);
-      if (hn < masCercaH) { masCercaH = hn; masCerca = n; }
+      if (hn < b.masCercaH) { b.masCercaH = hn; b.masCerca = n; }
       // Abrimos bucle de vecinos
       for (let k = offsets[n]; k < offsets[n + 1]; k++) {
         const v = destinos[k];
-        if (cerrado[v]) continue;
-        const largo = Math.hypot(pos[v * 3] - pos[n * 3], pos[v * 3 + 1] - pos[n * 3 + 1], pos[v * 3 + 2] - pos[n * 3 + 2]);
-        // Saltar cuesta más que caminar (se arriesga a caer y hay que esperar turno): solo saltan si ahorran bastante
-        let costo = esSalto(tipos[k]) ? largo * 1.4 + 70 + carreraDe(tipos[k]) * 0.5 : largo * (tipos[k] === 2 ? 1.3 : 1);
-        if (ruido) costo += largo * ruido * ((Math.imul(v + 1, 2654435761) ^ semilla) >>> 0) / 4294967296;
+        if (genCerrado[v] === gen) continue;
+        if (tramoProhibido(opciones, n, v)) continue;
+        let costo = costoTramo(n, v, k);
+        if (ruido) costo += costo * ruido * ((Math.imul(v + 1, 2654435761) ^ semilla) >>> 0) / 4294967296;
         if (evitar && evitar.has(v)) costo += 70;
-        if (opciones.prohibir && opciones.prohibir.has(v)) costo += 600;
-        if (opciones.tramosProhibidos && opciones.tramosProhibidos.has(n * 65536 + v)) continue;
-        const ng = g[n] + costo;
-        if (ng < g[v]) { g[v] = ng; previo[v] = n; empujar(v, ng + h(v)); }
+        if (prohibir && prohibir.has(v)) costo += 600;
+        const ng = gCompartido[n] + costo;
+        // Abrimos condicional: camino más corto hasta v (o primera vez que lo tocamos en esta búsqueda)
+        if (genVisto[v] !== gen || ng < gCompartido[v]) {
+          genVisto[v] = gen;
+          gCompartido[v] = ng;
+          previoCompartido[v] = n;
+          monticuloCompartido.empujar(v, ng + h(v));
+        } // Cerramos condicional de mejora
       } // Cerramos bucle de vecinos
     } // Cerramos bucle principal del A*
-    const final = previo[hasta] >= 0 ? hasta : masCerca;
-    if (final === desde) return [];
+    b.expandidos += usados;
+    // Abrimos condicional: si se cortó por presupuesto (y no llegó ni se vació la cola), sigue en el próximo tick
+    if (!llego && monticuloCompartido.largo) return usados;
+    // Cerramos condicional de pausa
+    b.terminada = true;
+    // Si no se puede llegar, devolvemos el camino al punto alcanzable más cercano al destino
+    const final = (genVisto[hasta] === gen) ? hasta : b.masCerca;
+    if (final === desde) { b.camino = []; return usados; }
     const camino = [];
-    for (let n = final; n !== desde; n = previo[n]) camino.push(n);
+    // Abrimos bucle: reconstruimos el camino de atrás para adelante
+    for (let n = final; n !== desde && n >= 0; n = previoCompartido[n]) camino.push(n);
+    // Cerramos bucle de reconstrucción
     camino.reverse();
-    return camino;
+    b.camino = camino;
+    return usados;
+  } // Cerramos función avanzarBusqueda
+
+  // Abrimos función: búsqueda completa de una sola vez (para pruebas y herramientas; los bots usan la cola)
+  function buscarCamino(desde, hasta, opciones = {}) {
+    const b = crearBusqueda(desde, hasta, opciones);
+    avanzarBusqueda(b, Infinity);
+    return b.camino;
   } // Cerramos función buscarCamino
+
+  // === Campos de distancia compartidos (Dijkstra hacia un punto) ===
+  // Cuando 3 o más zombies persiguen al mismo humano, en vez de una búsqueda por zombie se calcula UNA vez la
+  // distancia de todo el mapa hacia ese humano; cada zombie después solo "baja la pendiente" desde donde está.
+  // Para eso hace falta la red al revés (quién llega a cada punto), que se arma una sola vez acá.
+  const entradasOffsets = new Uint32Array(cantidad + 1);
+  const entradasOrigen = new Uint16Array(destinos.length);
+  const entradasTramo = new Uint32Array(destinos.length);
+  // Abrimos bloque: armado de la red invertida (formato compacto por punto de llegada)
+  {
+    const cuenta = new Uint32Array(cantidad);
+    for (let k = 0; k < destinos.length; k++) cuenta[destinos[k]]++;
+    for (let v = 0; v < cantidad; v++) entradasOffsets[v + 1] = entradasOffsets[v] + cuenta[v];
+    const lleno = new Uint32Array(cantidad);
+    // Abrimos bucle por cada punto de salida y sus tramos
+    for (let n = 0; n < cantidad; n++) {
+      for (let k = offsets[n]; k < offsets[n + 1]; k++) {
+        const v = destinos[k];
+        const i = entradasOffsets[v] + lleno[v]++;
+        entradasOrigen[i] = n;
+        entradasTramo[i] = k;
+      }
+    } // Cerramos bucle de la red invertida
+  } // Cerramos bloque de armado
+
+  // Campos ya usados que se pueden reciclar (sus arreglos se reutilizan en vez de crear otros nuevos)
+  const camposLibres = [];
+
+  // Abrimos función: prepara un campo de distancia hacia "objetivo" (recicla uno libre si hay)
+  function crearCampo(objetivo, opciones = {}) {
+    let campo = camposLibres.pop();
+    // Abrimos condicional: si no hay ninguno para reciclar, creamos uno con sus arreglos
+    if (!campo) {
+      campo = {
+        dist: new Float32Array(cantidad),
+        siguiente: new Int32Array(cantidad), // por dónde seguir desde cada punto para acercarse al objetivo
+        cerrado: new Uint8Array(cantidad),
+        monticulo: new Monticulo()
+      }; // Cerramos el contenedor objeto campo
+    } // Cerramos condicional de creación
+    campo.objetivo = objetivo;
+    campo.opciones = opciones;
+    campo.terminada = false;
+    campo.expandidos = 0;
+    campo.dist.fill(Infinity);
+    campo.siguiente.fill(-1);
+    campo.cerrado.fill(0);
+    campo.monticulo.vaciar();
+    campo.dist[objetivo] = 0;
+    campo.monticulo.empujar(objetivo, 0);
+    return campo;
+  } // Cerramos función crearCampo
+
+  // Abrimos función: avanza el cálculo de un campo hasta "maximo" puntos; devuelve cuántos usó
+  function avanzarCampo(campo, maximo) {
+    if (campo.terminada) return 0;
+    const { dist, siguiente, cerrado, monticulo, opciones } = campo;
+    let usados = 0;
+    // Abrimos bucle de Dijkstra sobre la red invertida
+    while (monticulo.largo && usados < maximo) {
+      const v = monticulo.sacar();
+      if (cerrado[v]) continue;
+      cerrado[v] = 1;
+      usados++;
+      // Abrimos bucle: todos los puntos desde los que se llega a v
+      for (let i = entradasOffsets[v]; i < entradasOffsets[v + 1]; i++) {
+        const n = entradasOrigen[i];
+        if (cerrado[n]) continue;
+        if (tramoProhibido(opciones, n, v)) continue;
+        const nd = dist[v] + costoTramo(n, v, entradasTramo[i]);
+        if (nd < dist[n]) { dist[n] = nd; siguiente[n] = v; monticulo.empujar(n, nd); }
+      } // Cerramos bucle de entradas
+    } // Cerramos bucle de Dijkstra
+    campo.expandidos += usados;
+    if (!monticulo.largo) campo.terminada = true;
+    return usados;
+  } // Cerramos función avanzarCampo
+
+  // Abrimos función: devuelve un campo que ya no se usa para reciclarlo (hasta 8 guardados)
+  function liberarCampo(campo) {
+    if (campo && camposLibres.length < 8 && !camposLibres.includes(campo)) camposLibres.push(campo);
+  } // Cerramos función liberarCampo
+
+  // Abrimos función: camino desde "desde" siguiendo un campo ya calculado (null si desde ahí no se llega)
+  function caminoDesdeCampo(campo, desde) {
+    if (desde === campo.objetivo) return [];
+    if (campo.siguiente[desde] < 0) return null;
+    const camino = [];
+    // Abrimos bucle: bajamos por el campo hasta el objetivo (con tope por seguridad)
+    for (let n = campo.siguiente[desde], pasos = 0; n >= 0 && pasos < 5000; n = campo.siguiente[n], pasos++) {
+      camino.push(n);
+      if (n === campo.objetivo) break;
+    } // Cerramos bucle de bajada
+    return camino;
+  } // Cerramos función caminoDesdeCampo
 
   // Abrimos función: tipo del tramo de "a" a "b" (0 caminando, 1 salto, 2 agachado, -1 no hay tramo directo)
   function tipoTramo(a, b) {
@@ -258,5 +466,11 @@ export function crearNavegacionBots(datosMapa) {
   let pisoPrincipal = Infinity;
   for (let n = 0; n < cantidad; n++) pisoPrincipal = Math.min(pisoPrincipal, pos[n * 3 + 2]);
 
-  return { escala, esSalto, carreraDe, pisoPrincipal, col, seVen, nodoCercano, nodosCerca, buscarCamino, tipoTramo, punto, centroNodo, esAgachado, cantidad, spawns, bunkers, aMundo, desdeMundo };
+  // Puntos que forman algún bunker (para saber si alguien está "adentro" o "afuera")
+  const nodosDeBunker = new Set();
+  for (const b of bunkers) for (const n of b.nodos) nodosDeBunker.add(n);
+  const enBunker = (n) => nodosDeBunker.has(n);
+
+  return { escala, esSalto, carreraDe, pisoPrincipal, col, seVen, nodoCercano, nodosCerca, enBunker,
+    crearBusqueda, avanzarBusqueda, crearCampo, avanzarCampo, caminoDesdeCampo, liberarCampo, buscarCamino, tipoTramo, punto, centroNodo, esAgachado, cantidad, spawns, bunkers, aMundo, desdeMundo };
 } // Cerramos la función crearNavegacionBots

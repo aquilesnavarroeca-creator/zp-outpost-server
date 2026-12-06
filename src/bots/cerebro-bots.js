@@ -3,7 +3,7 @@
 // Se mueven con la misma física de CS 1.6 que el cliente y siguen la red de caminos del mapa.
 // Para que parezcan personas: cada bot tiene su "perfil" (reflejos, puntería, torpeza...), solo sabe lo que ve
 // u oye (nada de ver a través de las paredes), cambia de arma y a veces se equivoca en los saltos.
-import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor } from "../config.js";
+import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, CONFIG_MUNICION } from "../config.js";
 import { simularMovimientoCS } from "./colision-bsp.js";
 import { crearNavegacionBots } from "./navegacion.js";
 import { DATOS_MAPA_ZM_FOX } from "./mapa-zm_fox.js";
@@ -20,13 +20,9 @@ export const AJUSTES_BOTS = {
   oidoDisparos: 1600,         // los zombies oyen los disparos hasta acá
   memoriaSeg: 5,              // cuánto se acuerdan de dónde vieron/oyeron a alguien
   // --- Humanos
-  reaccionSeg: [0.35, 1.0],   // reflejos: cada bot tiene los suyos dentro de este rango
-  punteria: [0.75, 1.15],     // multiplicador de puntería de cada bot
+  // (reflejos, puntería, cabeza, Deagle y remate de cada bot se definen por clase en CLASES_BOT)
   punteriaCerca: 0.55,        // probabilidad base de acertar a quemarropa
   punteriaLejos: 0.14,        // probabilidad base de acertar a 2000 unidades
-  probCabeza: 0.12,
-  probPrefiereDeagle: 0.2,    // algunos juegan con la Desert de principal
-  probRematador: 0.6,         // los "rematadores" sacan la Desert cuando al zombie le queda poca vida
   bunkersEnJuego: 8,
   grupoMin: 2, grupoMax: 3,
   probErrorHumano: 0.35,
@@ -52,9 +48,14 @@ export const AJUSTES_BOTS = {
   afkDuracionSeg: [8, 25],
   pausasPorSeg: 0.02,         // de vez en cuando se frenan un instante
   giradasPorSeg: 0.012,       // o se dan vuelta sin querer
-  // --- Torpeza en los saltos (probabilidad de errar un salto)
-  torpezaZombie: [0.03, 0.08],
-  torpezaHumano: [0.02, 0.06]
+  // (la torpeza en los saltos se define por clase en CLASES_BOT)
+  // --- Rutas: cuántos puntos puede recorrer el buscador de caminos en cada tick (~720 puntos ≈ 1 ms en el juego)
+  presupuestoRutasPorTick: 3500,   // ≈ 4,5–5 ms medidos dentro del juego (con ruido y desvíos): margen de sobra en 50 ms
+  zombiesParaCampoCompartido: 3,   // desde cuántos zombies tras el mismo humano se usa UN cálculo para todos
+  vidaCampoSeg: 1.0,               // cuánto dura un cálculo compartido antes de rehacerlo
+  // --- Saltos que fallan siempre (se dejan de usar un rato)
+  fallasParaProhibirTramo: 3,      // fallas de bots distintos (sin querer y sin choques) para prohibir un salto
+  prohibicionTramoSeg: 60          // cuánto dura la prohibición
 }; // Cerramos el contenedor objeto AJUSTES_BOTS
 // === FIN: Ajustes de los bots ===
 
@@ -152,13 +153,21 @@ export class GestorBotsZP {
     this.cupoRonda = new Map(); // bunker -> cuántos humanos van a juntarse ahí esta ronda
     this.alertas = new Map();   // bunker -> { o, t } a dónde está disparando el grupo
     this.reservas = new Map();  // punto de aterrizaje -> bot que está saltando hacia ahí
-    this.estadisticas = { brincos: 0, fila: {}, clases: {}, eventos: {} }; // para pruebas y para mirar en `wrangler tail`
+    // Abrimos el contenedor objeto estadisticas (para pruebas y para mirar en `wrangler tail`)
+    this.estadisticas = {
+      brincos: 0, fila: {}, clases: {}, eventos: {},
+      rutas: { busquedas: 0, campos: 0, caminosDeCampo: 0, ticksConCorte: 0, maxExpandidosTick: 0, esperas: [] }
+    }; // Cerramos el contenedor objeto estadisticas
     this.bunkerCaido = new Map(); // bunker -> cuándo se infectó alguien adentro
     // Un equilibrio por modo (Infección y Nemesis se juegan muy distinto)
     this.equilibrios = {};
     // Saltos que fallan una y otra vez sin que nadie moleste: se dejan de usar (la red se "cura" sola)
-    this.fallasTramo = new Map();
-    this.tramosRotos = new Set();
+    this.fallasTramo = new Map();  // tramo → { bots: Set de IDs que fallaron, desde: cuándo empezó la cuenta }
+    this.tramosRotos = new Map();  // tramo → hasta cuándo está prohibido (vence solo)
+    // Cola de pedidos de ruta: cada bot tiene a lo sumo un pedido; se atienden por orden de llegada con presupuesto
+    this.colaRutas = new Map();    // cerebro → { destino, evitar, campoDe }
+    this.busquedaActiva = null;    // { cerebro, busqueda, desde } — la búsqueda A* que quedó a medias
+    this.campos = new Map();       // ID del humano → { campo, creadoEn, esperando: Set de cerebros }
   } // Cerramos el constructor
 
   // Abrimos método: la navegación se arma la primera vez que se necesita
@@ -252,11 +261,17 @@ export class GestorBotsZP {
       this.sala.broadcast({ type: "leave", id: cerebro.player.id });
     }
     this.bots.clear();
+    // Vaciamos la cola de rutas y los cálculos compartidos (ya no hay bots que los esperen)
+    this.colaRutas.clear();
+    this.busquedaActiva = null;
+    this.campos.clear();
   } // Cerramos método quitarTodos
 
   // Abrimos método: pone al bot en un spawn al azar del mapa (inicio de ronda o respawn de zombie)
   reubicar(cerebro) {
     const nav = this.navegacion();
+    // Al teletransportarse, cualquier camino pedido desde la posición vieja ya no sirve
+    this.olvidarRutas(cerebro);
     // Un spawn donde no haya nadie parado
     let nodo = nav.spawns[Math.floor(Math.random() * nav.spawns.length)];
     for (let i = 0; i < 12 && this.chocaConJugador(cerebro, nav.centroNodo(nodo), nav.esAgachado(nodo)); i++) {
@@ -281,6 +296,12 @@ export class GestorBotsZP {
     // Armas: cargadores llenos y en la mano el arma que prefiere este bot
     const p = cerebro.player;
     cerebro.municion = { ak47: obtenerArmaServidor("ak47").magSize || 30, deagle: obtenerArmaServidor("deagle").magSize || 7 };
+    // Reserva igual que un jugador: finita en modo "normal", infinita en "reserva" y en "cargador"
+    const modoMunicion = (CONFIG_MUNICION && CONFIG_MUNICION.modo) || "reserva";
+    cerebro.reserva = {
+      ak47: modoMunicion === "normal" ? (obtenerArmaServidor("ak47").resMax || 90) : Infinity,
+      deagle: modoMunicion === "normal" ? (obtenerArmaServidor("deagle").resMax || 35) : Infinity
+    }; // Cerramos el contenedor objeto reserva
     cerebro.recargandoHasta = 0; cerebro.cambioHasta = 0;
     cerebro.arma = cerebro.perfil.principal;
     if (esRolHumano(p.role)) {
@@ -378,17 +399,29 @@ export class GestorBotsZP {
     if (this.bots.size === 0) return;
     const ahora = Date.now() / 1000;
     const jugando = this.sala.roundState === "PLAYING";
+    // Primero se reparten los caminos pedidos en el tick anterior (con presupuesto fijo)
+    this.procesarRutas(ahora);
     // Abrimos bucle de bots
     for (const [socketFalso, cerebro] of this.bots) {
       const p = cerebro.player;
       if (!p.alive || p.role === ROLES.SPECTATOR) continue;
       try {
-        // AFK: se queda quieto un rato sin hacer nada (si lo agarran, mala suerte)
+        // AFK: se queda quieto un rato sin hacer nada (si lo agarran, mala suerte).
+        // Nunca el Nemesis, el primer zombie ni el último de su bando: arruinarían la ronda entera
+        const critico = this.esRolCritico(p);
+        // Abrimos condicional: le toca quedar AFK
         if (jugando && ahora >= cerebro.afkEn) {
           cerebro.afkEn = Infinity;
-          cerebro.afkHasta = ahora + entre(AJUSTES_BOTS.afkDuracionSeg);
-          console.log(`[BOT] ${p.name} quedó AFK`);
-        }
+          // Abrimos condicional: solo si no es un rol crítico (si lo es, ese AFK se pierde)
+          if (!critico) {
+            cerebro.afkHasta = ahora + entre(AJUSTES_BOTS.afkDuracionSeg);
+            console.log(`[BOT] ${p.name} quedó AFK`);
+          } else {
+            this.evento("afk_evitado_por_rol_critico");
+          } // Cerramos condicional de rol crítico
+        } // Cerramos condicional de AFK
+        // Si estaba AFK y pasó a ser crítico (por ejemplo, quedó como último humano), vuelve en el acto
+        if (critico && ahora < cerebro.afkHasta) { cerebro.afkHasta = 0; this.evento("afk_cortado_por_rol_critico"); }
         if (ahora < cerebro.afkHasta) {
           cerebro.mirar = null; cerebro.directo = null; cerebro.quieto = true; cerebro.objetivo = null;
         } else {
@@ -484,14 +517,37 @@ export class GestorBotsZP {
     const puntaje = (v) => {
       const c = this.cerebroDe(v.jugador);
       let valor = v.d + castigo * humanosCerca(v);
-      // El experto además busca al aislado o al novato distraído
-      if (cerebro.perfil.flanquea) valor -= (humanosCerca(v) === 0 ? 300 : 0) + (c && c.perfil.clase === "novato" ? 150 : 0);
+      // El experto además busca al aislado o al distraído, solo con lo que se ve y se oye (igual para bots y personas)
+      if (cerebro.perfil.flanquea) valor -= (humanosCerca(v) === 0 ? 300 : 0) + this.puntosDeDescuido(cerebro, v, ahora);
       return valor;
     };
     const elegido = lista.slice().sort((x, y) => puntaje(x) - puntaje(y))[0];
     if (lista.length > 1 && humanosCerca(elegido) < humanosCerca(lista[0])) this.evento("zombie_elige_zona_con_menos_humanos");
     return elegido;
   } // Cerramos método elegirObjetivo
+
+  // Abrimos método: cuánto "descuido" se le nota a un humano visto (nada de leer su clase interna)
+  //   recargando o cambiando de arma (se ve y se oye) ..... 200
+  //   no está mirando hacia este zombie .................. 120
+  //   fuera de cualquier bunker .......................... 150
+  //   no disparó en los últimos 3 segundos ............... 80
+  puntosDeDescuido(cerebro, v, ahora) {
+    const nav = this.navegacion();
+    const j = v.jugador;
+    const yo = cerebro.est.origen;
+    let puntos = 0;
+    const c = this.cerebroDe(j);
+    const recargando = c ? (ahora < c.recargandoHasta || ahora < c.cambioHasta) : (ahora < (j.recargandoHasta || 0) || ahora < (j.cambioHasta || 0));
+    if (recargando) puntos += 200;
+    // Hacia dónde mira el humano (misma convención de ángulo que los bots) contra la dirección hacia el zombie
+    const mx = -Math.sin(j.yaw || 0), my = Math.cos(j.yaw || 0);
+    const dx = yo[0] - v.o[0], dy = yo[1] - v.o[1], d = Math.hypot(dx, dy) || 1;
+    if ((mx * dx + my * dy) / d < 0) puntos += 120;
+    const nodo = nav.nodoCercano(v.o[0], v.o[1], v.o[2] - (j.crouch ? 18 : 36));
+    if (!nav.enBunker(nodo)) puntos += 150;
+    if (ahora - (j.ultimoDisparoEn || 0) > 3) puntos += 80;
+    return puntos;
+  } // Cerramos método puntosDeDescuido
 
   // Abrimos método: el recuerdo más reciente (visto u oído) de un enemigo
   recuerdoMasReciente(cerebro) {
@@ -512,18 +568,170 @@ export class GestorBotsZP {
     return Math.abs(dif);
   } // Cerramos método mirarHacia
 
-  // Abrimos método: arma el camino hasta un punto de la red (cada bot con su preferencia de ruta)
-  irA(cerebro, destino, evitar = null) {
-    const nav = this.navegacion();
-    const desde = this.nodoActual(cerebro);
-    // Puntos donde se trabó hace poco (alguien parado ahí): los esquiva por un rato si hay otra ruta
+  // Abrimos método: pide un camino hasta un punto de la red. No se calcula en el momento: entra en la cola de
+  // rutas, que se atiende al principio de cada tick con un presupuesto fijo (así nunca se pasa del tick de 50 ms).
+  // Mientras espera (1 o 2 ticks como mucho, normalmente), el bot sigue con su camino anterior.
+  // "campoDe": ID del humano que persigue (si muchos zombies van tras él, comparten un solo cálculo)
+  // "posHumano": dónde está ese humano (para reutilizar el cálculo mientras no se mueva más de 64 u)
+  irA(cerebro, destino, evitar = null, campoDe = null, posHumano = null) {
+    // ¿Se trabó hace poco? Entonces necesita una ruta propia que rodee esos puntos (ni atajo ni campo compartido)
     const ahora = Date.now() / 1000;
+    let trabado = false;
+    for (const hasta of (cerebro.trabas || new Map()).values()) if (hasta > ahora) { trabado = true; break; }
+    if (trabado) campoDe = null;
+    // Si ya había un pedido de este bot, lo reemplazamos (Map mantiene su lugar en la fila y la hora del pedido)
+    const anterior = this.colaRutas.get(cerebro);
+    this.colaRutas.set(cerebro, { destino, evitar, campoDe, posHumano, pedidoEn: anterior ? anterior.pedidoEn : Date.now() / 1000 });
+    if (!cerebro.esperaDesde) cerebro.esperaDesde = Date.now() / 1000;
+  } // Cerramos método irA
+
+  // Abrimos método: descarta los pedidos de ruta pendientes de un bot
+  olvidarRutas(cerebro) {
+    cerebro.esperaDesde = 0;
+    this.colaRutas.delete(cerebro);
+    if (this.busquedaActiva && this.busquedaActiva.cerebro === cerebro) this.busquedaActiva = null;
+    for (const c of this.campos.values()) c.esperando.delete(cerebro);
+  } // Cerramos método olvidarRutas
+
+  // Abrimos método: opciones de búsqueda propias del bot (ruido personal, puntos trabados, saltos prohibidos)
+  opcionesRuta(cerebro, evitar) {
+    const ahora = Date.now() / 1000;
+    // Puntos donde se trabó hace poco (alguien parado ahí): los esquiva por un rato si hay otra ruta
     const prohibir = new Set();
-    for (const [n, hasta] of cerebro.trabas || []) { if (hasta > ahora) prohibir.add(n); else cerebro.trabas.delete(n); }
-    cerebro.camino = nav.buscarCamino(desde, destino, { semilla: cerebro.perfil.semilla, ruido: cerebro.perfil.ruidoCamino, evitar, prohibir, tramosProhibidos: this.tramosRotos }) || [];
+    // Abrimos bucle: limpiamos trabas vencidas y juntamos las vigentes
+    for (const [n, hasta] of cerebro.trabas || []) {
+      if (hasta > ahora) prohibir.add(n);
+      else cerebro.trabas.delete(n);
+    } // Cerramos bucle de trabas
+    return { semilla: cerebro.perfil.semilla, ruido: cerebro.perfil.ruidoCamino, evitar, prohibir, tramosProhibidos: this.tramosRotos, ahora, pesoHeuristica: 1.35 };
+  } // Cerramos método opcionesRuta
+
+  // Abrimos método: le entrega al bot el camino calculado (desde el punto donde estaba al pedirlo)
+  aplicarCamino(cerebro, desde, camino) {
+    // Estadística: cuánto esperó este bot desde que pidió el camino
+    // Abrimos condicional: registramos la espera solo si había un pedido en curso
+    if (cerebro.esperaDesde) {
+      const espera = Date.now() / 1000 - cerebro.esperaDesde;
+      const est = this.estadisticas.rutas;
+      est.esperas.push(espera);
+      if (est.esperas.length > 2000) est.esperas.shift();
+      cerebro.esperaDesde = 0;
+    } // Cerramos condicional de espera
+    if (!cerebro.player.alive) return;
+    cerebro.camino = camino || [];
     cerebro.nodoPrevio = desde;
     cerebro.saltoListoEn = 0;
-  } // Cerramos método irA
+  } // Cerramos método aplicarCamino
+
+  // Abrimos método: atiende la cola de rutas con el presupuesto del tick (se llama al principio de actualizar)
+  procesarRutas(ahora) {
+    const nav = this.navegacion();
+    let presupuesto = AJUSTES_BOTS.presupuestoRutasPorTick;
+    const est = (this.estadisticas.rutas ||= { busquedas: 0, campos: 0, caminosDeCampo: 0, ticksConCorte: 0, maxExpandidosTick: 0, esperas: [] });
+    let usadoTick = 0;
+    // Abrimos bucle: mientras quede presupuesto y haya trabajo (con tope de vueltas por seguridad)
+    for (let vueltas = 0; presupuesto > 0 && vueltas < 200; vueltas++) {
+      // 1) Una búsqueda A* que quedó a medias en el tick anterior sigue primero
+      if (this.busquedaActiva) {
+        const a = this.busquedaActiva;
+        const usados = nav.avanzarBusqueda(a.busqueda, presupuesto);
+        presupuesto -= usados; usadoTick += usados;
+        // Abrimos condicional: terminó → se la damos al bot
+        if (a.busqueda.terminada) {
+          this.busquedaActiva = null;
+          this.aplicarCamino(a.cerebro, a.desde, a.busqueda.camino);
+          est.busquedas++;
+        } // Cerramos condicional de búsqueda terminada
+        continue;
+      }
+      // 2) Un campo compartido a medio calcular
+      let campoPendiente = null;
+      for (const c of this.campos.values()) if (!c.campo.terminada) { campoPendiente = c; break; }
+      if (campoPendiente) {
+        const usados = nav.avanzarCampo(campoPendiente.campo, presupuesto);
+        presupuesto -= usados; usadoTick += usados;
+        // Abrimos condicional: terminó → todos los zombies que esperaban reciben su camino
+        if (campoPendiente.campo.terminada) {
+          est.campos++;
+          for (const c of campoPendiente.esperando) this.entregarDesdeCampo(c, campoPendiente.campo);
+          campoPendiente.esperando.clear();
+        } // Cerramos condicional de campo terminado
+        continue;
+      }
+      // 3) El próximo pedido de la cola
+      const siguiente = this.colaRutas.entries().next();
+      if (siguiente.done) break;
+      const [cerebro, pedido] = siguiente.value;
+      this.colaRutas.delete(cerebro);
+      if (!cerebro.player.alive) { cerebro.esperaDesde = 0; continue; }
+      // Abrimos condicional: pedido de un zombie que persigue a un humano junto con otros → campo compartido
+      if (pedido.campoDe !== null && pedido.campoDe !== undefined) {
+        const existente = this.campos.get(pedido.campoDe);
+        // Sirve el que ya hay si es reciente y el humano casi no se movió (aunque cada zombie haya elegido
+        // un punto de llegada apenas distinto, todos bajan por el mismo campo)
+        const cerca = existente && pedido.posHumano && existente.pos &&
+          Math.hypot(pedido.posHumano[0] - existente.pos[0], pedido.posHumano[1] - existente.pos[1], pedido.posHumano[2] - existente.pos[2]) < 64;
+        const fresco = existente && cerca && ahora - existente.creadoEn < AJUSTES_BOTS.vidaCampoSeg;
+        if (fresco && existente.campo.terminada) { this.entregarDesdeCampo(cerebro, existente.campo); continue; }
+        if (fresco) { existente.esperando.add(cerebro); continue; }
+        // Campo nuevo hacia el humano (los zombies que esperaban el anterior pasan a esperar este)
+        const nuevo = { campo: nav.crearCampo(pedido.destino, { tramosProhibidos: this.tramosRotos, ahora }), creadoEn: ahora, pos: pedido.posHumano, esperando: new Set([cerebro]) };
+        // Abrimos condicional: el campo viejo se recicla (sus esperas pasan al nuevo)
+        if (existente) {
+          for (const c of existente.esperando) nuevo.esperando.add(c);
+          nav.liberarCampo(existente.campo);
+        } // Cerramos condicional de reciclado
+        this.campos.set(pedido.campoDe, nuevo);
+        continue;
+      } // Cerramos condicional de campo compartido
+      // Búsqueda A* normal, con las preferencias del bot
+      const desde = this.nodoActual(cerebro);
+      this.busquedaActiva = { cerebro, desde, busqueda: nav.crearBusqueda(desde, pedido.destino, this.opcionesRuta(cerebro, pedido.evitar)) };
+    } // Cerramos bucle de la cola
+    if (presupuesto <= 0) est.ticksConCorte++;
+    est.maxExpandidosTick = Math.max(est.maxExpandidosTick, usadoTick);
+    est.expandidosTotal = (est.expandidosTotal || 0) + usadoTick;
+    est.ultimoTick = usadoTick;
+    // Limpiamos campos viejos (y que ya nadie espera)
+    // Abrimos bucle: campos viejos que ya nadie espera vuelven al depósito para reciclarse
+    for (const [id, c] of this.campos) {
+      if (ahora - c.creadoEn > AJUSTES_BOTS.vidaCampoSeg * 3 && c.esperando.size === 0) {
+        nav.liberarCampo(c.campo);
+        this.campos.delete(id);
+      }
+    } // Cerramos bucle de limpieza
+  } // Cerramos método procesarRutas
+
+  // Abrimos método: camino de un zombie bajando por un campo compartido (si desde ahí no se llega, A* normal)
+  entregarDesdeCampo(cerebro, campo) {
+    const nav = this.navegacion();
+    const desde = this.nodoActual(cerebro);
+    const camino = nav.caminoDesdeCampo(campo, desde);
+    // Abrimos condicional: sin camino por el campo → pedido normal a la cola
+    if (!camino) { this.colaRutas.set(cerebro, { destino: campo.objetivo, evitar: null, campoDe: null }); return; }
+    this.aplicarCamino(cerebro, desde, camino);
+    this.estadisticas.rutas.caminosDeCampo++;
+  } // Cerramos método entregarDesdeCampo
+
+  // Abrimos método: ¿este jugador cumple un rol del que depende la ronda? (Nemesis, primer zombie, último de su bando)
+  esRolCritico(p) {
+    if (p.role === ROLES.NEMESIS || p.esPrimerZombie) return true;
+    const zombie = esRolZombie(p.role);
+    let mismoBando = 0;
+    // Abrimos bucle: contamos los vivos de su mismo bando
+    for (const otro of this.sala.players.values()) {
+      if (!otro.alive || otro.role === ROLES.SPECTATOR) continue;
+      if (zombie ? esRolZombie(otro.role) : esRolHumano(otro.role)) mismoBando++;
+    } // Cerramos bucle de conteo
+    return mismoBando <= 1;
+  } // Cerramos método esRolCritico
+
+  // Abrimos método: ¿cuántos bots zombies vivos persiguen a este humano?
+  perseguidoresDe(id) {
+    let cantidad = 0;
+    for (const c of this.bots.values()) if (c.persigueA === id && c.player.alive && esRolZombie(c.player.role)) cantidad++;
+    return cantidad;
+  } // Cerramos método perseguidoresDe
 
   // === Bunkers ===
   elegirBunker(cerebro, excluir = -99) {
@@ -538,9 +746,11 @@ export class GestorBotsZP {
     const ahora = Date.now() / 1000;
     let disponibles = nav.bunkers.slice(0, AJUSTES_BOTS.bunkersEnJuego).map((b, i) => i)
       .filter((i) => i !== excluir && !(excluir !== -99 && ahora - (this.bunkerCaido.get(i) || -1e9) < 12));
-    // Experto: los mejores lugares; en ronda Nemesis evita los túneles agachados
+    // Experto: los mejores lugares. Si la ronda YA arrancó y se anunció el Nemesis (información pública), evita los
+    // túneles agachados. En la cuenta regresiva el modo todavía no se sorteó, así que ahí no se aplica (no hay trampa)
     if (tipo === "mejor") {
-      const filtro = disponibles.filter((i) => !(this.sala.roundMode === "nemesis" && nav.esAgachado(nav.bunkers[i].ancla)));
+      const nemesisAnunciado = this.sala.roundState === "PLAYING" && this.sala.roundMode === "nemesis";
+      const filtro = disponibles.filter((i) => !(nemesisAnunciado && nav.esAgachado(nav.bunkers[i].ancla)));
       disponibles = (filtro.length ? filtro : disponibles).slice(0, 4);
     }
     if (!disponibles.length) return -2;
@@ -841,15 +1051,32 @@ export class GestorBotsZP {
       }
       this.recargar(socketFalso, cerebro, ahora);
     }
-    // La otra arma también se recarga "sola" con el tiempo (como si la hubiera recargado antes)
-    if (cerebro.municion[otra] <= 0 && Math.random() < 0.01) cerebro.municion[otra] = obtenerArmaServidor(otra).magSize || 7;
+    // La otra arma también se recarga "sola" con el tiempo (como si la hubiera recargado antes), con la reserva real
+    if (cerebro.municion[otra] <= 0 && Math.random() < 0.01) this.cargarDesdeReserva(cerebro, otra);
   } // Cerramos método manejarArmas
+
+  // Abrimos método: pasa balas de la reserva al cargador (devuelve cuántas cargó). Respeta CONFIG_MUNICION
+  cargarDesdeReserva(cerebro, id) {
+    const arma = obtenerArmaServidor(id);
+    const lleno = arma.magSize || 30;
+    const faltan = Math.max(0, lleno - (cerebro.municion[id] || 0));
+    const hay = cerebro.reserva ? cerebro.reserva[id] : Infinity;
+    const carga = Math.min(faltan, hay);
+    // Abrimos condicional: si hay algo para cargar, lo pasamos
+    if (carga > 0) {
+      cerebro.municion[id] = (cerebro.municion[id] || 0) + carga;
+      if (cerebro.reserva && Number.isFinite(cerebro.reserva[id])) cerebro.reserva[id] -= carga;
+    } // Cerramos condicional de carga
+    return carga;
+  } // Cerramos método cargarDesdeReserva
 
   recargar(socketFalso, cerebro, ahora) {
     const arma = obtenerArmaServidor(cerebro.arma);
     if ((cerebro.municion[cerebro.arma] || 0) >= (arma.magSize || 30)) return;
+    // Sin reserva (modo "normal"): no puede recargar; el manejo de armas intentará la otra
+    if (!(cerebro.reserva && cerebro.reserva[cerebro.arma] > 0)) return;
     cerebro.recargandoHasta = ahora + (arma.reloadTime || 2.4) * azar(1, 1.1);
-    cerebro.municion[cerebro.arma] = arma.magSize || 30;
+    this.cargarDesdeReserva(cerebro, cerebro.arma);
     this.sala.broadcast({ type: "weapon_reload", id: cerebro.player.id, weapon: arma.id }, socketFalso);
   }
 
@@ -866,7 +1093,8 @@ export class GestorBotsZP {
     if (cerebro.desvioMirada > 0.3) return;
 
     const arma = obtenerArmaServidor(cerebro.arma);
-    cerebro.municion[cerebro.arma]--;
+    // En modo "cargador" el cargador nunca baja (como zp_human_unlimited_ammo para el cargador)
+    if (!(CONFIG_MUNICION && CONFIG_MUNICION.modo === "cargador")) cerebro.municion[cerebro.arma]--;
     cerebro.balasRafaga++;
     const esPistola = arma.id === "deagle";
     // Cadencia "humana": nadie aprieta al ritmo perfecto del arma; con la Desert aún menos
@@ -878,6 +1106,7 @@ export class GestorBotsZP {
     }
 
     this.sala.broadcast({ type: "weapon_fire", id: p.id, weapon: arma.id }, socketFalso);
+    p.ultimoDisparoEn = ahora;
     this.oirDisparo(p);
     if (cerebro.bunker >= 0) this.alertas.set(cerebro.bunker, { o: [enemigo.o[0], enemigo.o[1], enemigo.o[2] + 10], t: ahora });
 
@@ -986,12 +1215,20 @@ export class GestorBotsZP {
         const dispersion = horizontal > 450 ? 140 : 0;
         const hasta = this.nodoHacia(cerebro, [presa.o[0] + azar(-dispersion, dispersion), presa.o[1] + azar(-dispersion, dispersion), presa.o[2]], presa.jugador.crouch);
         cerebro.destinoActual = hasta;
-        this.irA(cerebro, hasta, evitar);
+        cerebro.persigueA = presa.jugador.id;
+        // De lejos, si ya van 3 o más zombies tras este humano, comparten un solo cálculo (las búsquedas largas son
+        // las caras). De cerca cada uno usa su propia ruta, que es lo que los hace abrirse y no pisarse en la entrada
+        if (dispersion > 0 && this.perseguidoresDe(presa.jugador.id) >= AJUSTES_BOTS.zombiesParaCampoCompartido) {
+          this.irA(cerebro, this.nodoHacia(cerebro, presa.o, presa.jugador.crouch), null, presa.jugador.id, presa.o.slice());
+        } else {
+          this.irA(cerebro, hasta, evitar);
+        }
         cerebro.repensarEn = ahora + azar(0.6, 1.2);
       }
       return;
     } // Cerramos condicional de presa visible
     cerebro.brincar = false;
+    cerebro.persigueA = null;
     if (this.manejarFila(cerebro, ahora)) return;
 
     // Abrimos condicional: no ve a nadie → va a donde vio/oyó por última vez, o sigue el "olfato"
@@ -1447,12 +1684,24 @@ export class GestorBotsZP {
     } else if (tf.t > 2.2 || (est.enSuelo && tf.t > 0.25 && pies < b[2] - 24 && (tf.despego || !tf.salto))) {
       // No llegó (se cayó o quedó corto): vuelve a pensar el camino desde donde quedó
       if (tf.salto) console.log(`[BOT] ${p.name} erró un salto${tf.falla ? '' : tf.choco ? ' (se chocó)' : ' (salto difícil)'}`);
-      // Falló sin querer y sin chocarse con nadie: anotamos el tramo; a la segunda vez deja de usarse
-      if (tf.salto && !tf.falla && !tf.choco && tf.desde >= 0) {
+      // Falló sin querer, sin chocarse con nadie y con la física normal (el Nemesis salta distinto, no cuenta):
+      // anotamos el tramo. Si fallan 3 bots distintos, el salto se deja de usar por 60 s (después se vuelve a probar)
+      if (tf.salto && !tf.falla && !tf.choco && tf.desde >= 0 && p.role !== ROLES.NEMESIS) {
+        const ahoraFalla = Date.now() / 1000;
         const clave = tf.desde * 65536 + tf.nodo;
-        const veces = (this.fallasTramo.get(clave) || 0) + 1;
-        this.fallasTramo.set(clave, veces);
-        if (veces >= 2) this.tramosRotos.add(clave);
+        let registro = this.fallasTramo.get(clave);
+        // Abrimos condicional: la cuenta se reinicia si la última empezó hace más de 2 minutos
+        if (!registro || ahoraFalla - registro.desde > 120) {
+          registro = { bots: new Set(), desde: ahoraFalla };
+          this.fallasTramo.set(clave, registro);
+        } // Cerramos condicional de reinicio
+        registro.bots.add(p.id);
+        // Abrimos condicional: suficientes bots distintos fallaron → prohibición temporal
+        if (registro.bots.size >= AJUSTES_BOTS.fallasParaProhibirTramo) {
+          this.tramosRotos.set(clave, ahoraFalla + AJUSTES_BOTS.prohibicionTramoSeg);
+          this.fallasTramo.delete(clave);
+          this.evento("salto_prohibido_temporalmente");
+        } // Cerramos condicional de prohibición
       }
       cerebro.tramoFisico = null;
       if (this.reservas.get(tf.nodo) === cerebro) this.reservas.delete(tf.nodo);
