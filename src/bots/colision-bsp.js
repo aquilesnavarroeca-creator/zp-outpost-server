@@ -484,7 +484,8 @@ function simularMovimientoCS(col, est, ent, dt) {
     let wy = ent.dirY * ent.adelante - ent.dirX * ent.lado;
     const largo = Math.hypot(wx, wy);
     if (largo > 0) { wx /= largo; wy /= largo; }
-    let velDeseada = largo > 0 ? cv.velocidadMax * (ent.multVelocidad || 1) : 0;
+    const multVel = ent.multVelocidad ?? 1;
+    let velDeseada = largo > 0 ? cv.velocidadMax * multVel : 0;
     if (est.agachadoReal && est.enSuelo) velDeseada *= cv.factorAgachado;
     else if (ent.caminar) velDeseada *= cv.factorCaminar;
 
@@ -493,7 +494,7 @@ function simularMovimientoCS(col, est, ent, dt) {
     // Abrimos condicional: movimiento en escalera
     if (enEscalera) {
         const sentido = ent.mirandoArriba ? 1 : -1;
-        vel[2] = ent.adelante * sentido * cv.velocidadEscalera;
+        vel[2] = ent.adelante * sentido * cv.velocidadEscalera * multVel;
         vel[0] = wx * velDeseada * 0.6;
         vel[1] = wy * velDeseada * 0.6;
         const res = moverJugadorBsp(col, est, dt);

@@ -41,16 +41,43 @@ export function crearNavegacionBots(datosMapa) {
   const raiz0 = c.modelos[0].nodosCasco[0];
 
 
-  // Cajas de las paredes que son entidades (func_wall): también tapan la vista
+  // Cajas de entidades sólidas (func_wall, func_door, func_train, etc.): también tapan la vista y frenan granadas
+  const ENTIDADES_VISTA_SOLIDAS = new Set([
+    "func_wall", "func_wall_toggle", "func_breakable", "func_door", "func_door_rotating", "func_pushable",
+    "func_rotating", "func_train", "func_tracktrain", "func_plat", "func_button", "func_conveyor", "func_vehicle"
+  ]);
   const cajasVista = [];
   for (const ent of c.entidades || []) {
-    if (ent.classname !== "func_wall") continue;
+    if (!ENTIDADES_VISTA_SOLIDAS.has(ent.classname)) continue;
     const m = /^\*(\d+)$/.exec(ent.model || "");
     const modelo = m && c.modelos[Number(m[1])];
     if (!modelo) continue;
     const origen = (ent.origin || "0 0 0").split(/\s+/).map(Number);
     cajasVista.push({ min: modelo.min.map((v, k) => v + origen[k]), max: modelo.max.map((v, k) => v + origen[k]) });
   }
+  // Techos levantados (AJUSTES_MAPAS): en esas zonas el hueco entre techo viejo y techo nuevo es aire en el juego
+  const techosMapa = ((AJUSTES_MAPAS[datosMapa.mapa] || {}).techos) || [];
+  // Abrimos función auxiliar: verifica si una hoja sólida corresponde al hueco de un techo levantado.
+  // Devuelve null si es aire libre, o { fraccion, normal, empiezaSolido } si choca contra el techo nuevo arriba.
+  function revisarHojaTechoLevantado(x1, y1, z1, x2, y2, z2, f1, f2, normalEntrada) {
+    for (const a of techosMapa) {
+      const enXY = (x, y) => x >= a.caja[0] && x <= a.caja[2] && y >= a.caja[1] && y <= a.caja[3];
+      const techoNuevo = a.techo + a.subir;
+      // Si el tramo entra o transcurre en la caja del techo levantado y arranca por debajo del techo nuevo
+      if (!enXY(x1, y1) || z1 < a.techo - 1 || z1 >= techoNuevo - 0.1) continue;
+      // Si el destino sigue dentro del hueco levantado → aire libre
+      if (enXY(x2, y2) && z2 < techoNuevo - 0.1) return { aire: true };
+      // Si sube y cruza el techo nuevo dentro de la caja → choca contra el techo nuevo
+      if (z2 >= techoNuevo - 0.1 && z2 > z1 + 1e-5) {
+        const t = (techoNuevo - 0.1 - z1) / (z2 - z1);
+        const ix = x1 + (x2 - x1) * t, iy = y1 + (y2 - y1) * t;
+        if (enXY(ix, iy)) {
+          return { aire: false, choque: { fraccion: f1 + (f2 - f1) * Math.max(0, Math.min(1, t)), normal: [0, 0, -1], empiezaSolido: false } };
+        }
+      }
+    }
+    return { aire: false, choque: { fraccion: f1, normal: normalEntrada || [0, 0, 1], empiezaSolido: !normalEntrada } };
+  } // Cerramos función revisarHojaTechoLevantado
   // Abrimos función: ¿el segmento cruza la caja? (método de las franjas)
   function cruzaCaja(a, b, caja) {
     let t0 = 0, t1 = 1;
@@ -84,7 +111,15 @@ export function crearNavegacionBots(datosMapa) {
       n = lejos; x1 = mx; y1 = my; z1 = mz;
     } // Cerramos bucle
     const contenido = hojas0[-(n + 1)];
-    return contenido !== -2 && contenido !== -6;
+    if (contenido === -6) return false;
+    if (contenido === -2) {
+      if (techosMapa.length) {
+        const rev = revisarHojaTechoLevantado(x1, y1, z1, x2, y2, z2, 0, 1, null);
+        if (rev.aire) return true;
+      }
+      return false;
+    }
+    return true;
   } // Cerramos función segmentoLibre
 
   // Abrimos función: primer choque de un PUNTO que va de p1 a p2 por el árbol visual (casco 0, el de las balas y
@@ -111,9 +146,16 @@ export function crearNavegacionBots(datosMapa) {
       n = lejos; x1 = mx; y1 = my; z1 = mz; f1 = fm;
     } // Cerramos bucle
     const contenido = hojas0[-(n + 1)];
-    // Abrimos condicional: hoja sólida (o cielo) → choque al entrar a ella
-    if (contenido === -2 || contenido === -6) return { fraccion: f1, normal: normalEntrada || [0, 0, 1], empiezaSolido: !normalEntrada };
-    // Cerramos condicional de hoja sólida
+    // Abrimos condicional: hoja sólida (o cielo) → choque al entrar a ella (respetando techos levantados)
+    if (contenido === -6) return { fraccion: f1, normal: normalEntrada || [0, 0, 1], empiezaSolido: !normalEntrada };
+    if (contenido === -2) {
+      if (techosMapa.length) {
+        const rev = revisarHojaTechoLevantado(x1, y1, z1, x2, y2, z2, f1, f2, normalEntrada);
+        if (rev.aire) return null;
+        return rev.choque;
+      }
+      return { fraccion: f1, normal: normalEntrada || [0, 0, 1], empiezaSolido: !normalEntrada };
+    } // Cerramos condicional de hoja sólida
     return null;
   } // Cerramos función primerChoque
 
@@ -175,7 +217,6 @@ export function crearNavegacionBots(datosMapa) {
 
   // Techos levantados: los lugares de esos túneles que ahora tienen lugar para estar parado dejan de ser "agachados"
   // (y los tramos entre dos lugares así dejan de pedir agacharse), para que los bots caminen parados como el jugador
-  const techosMapa = ((AJUSTES_MAPAS[datosMapa.mapa] || {}).techos) || [];
   // Abrimos condicional: solo si el mapa tiene techos levantados
   if (techosMapa.length) {
     // Abrimos bucle sobre los lugares de la red

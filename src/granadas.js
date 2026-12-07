@@ -271,9 +271,10 @@ export class GestorGranadas {
       const n = tr.normal;
       granada.pos = [tr.fin[0] + n[0] * FISICA_GRANADA.separacionPared, tr.fin[1] + n[1] * FISICA_GRANADA.separacionPared, tr.fin[2] + n[2] * FISICA_GRANADA.separacionPared];
       const contra = granada.vel[0] * n[0] + granada.vel[1] * n[1] + granada.vel[2] * n[2];
-      // Abrimos bucle: reflejamos la velocidad contra la superficie
-      for (let k = 0; k < 3; k++) granada.vel[k] -= (1 + g.rebote) * contra * n[k];
-      // Cerramos bucle de reflejo
+      // Abrimos condicional: solo reflejamos si la granada iba hacia la superficie (contra < 0)
+      if (contra < 0) {
+        for (let k = 0; k < 3; k++) granada.vel[k] -= (1 + g.rebote) * contra * n[k];
+      } // Cerramos condicional de reflejo
       // Abrimos condicional: si rebotó en el piso, el roce le saca velocidad horizontal
       if (n[2] > 0.7) {
         granada.vel[0] *= FISICA_GRANADA.friccionPiso;
@@ -442,10 +443,13 @@ export class GestorGranadas {
   // Abrimos método: entre rondas no queda nada en vuelo ni prendido
   limpiar() {
     this.enVuelo.clear();
-    // Abrimos bucle: nadie queda prendido fuego ni congelado
+    // Abrimos bucle: nadie queda prendido fuego ni congelado (avisamos unfreeze si estaba congelado)
     for (const p of this.sala.players.values()) {
       p.quemadura = null;
-      p.congelado = null;
+      if (p.congelado) {
+        p.congelado = null;
+        this.sala.broadcast({ type: "unfreeze", id: p.id });
+      } // Cerramos condicional de aviso de descongelamiento
     } // Cerramos bucle de limpieza
   } // Cerramos método limpiar
 } // Cerramos la clase GestorGranadas
