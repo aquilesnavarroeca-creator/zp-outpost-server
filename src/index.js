@@ -442,13 +442,15 @@ export class ZombieRoom extends DurableObject {
       } // Cerramos condicional de estado vivo del jugador
 
       // Abrimos el contenedor objeto con el estado compacto del jugador para el snapshot
+      // (posiciones redondeadas al centímetro y ángulos a la milésima: con 20 bots el paquete pesa ~40% menos que
+      // mandando todos los decimales, que es lo que hacían las posiciones calculadas de los bots)
       listaMovimientos.push({
         id: jugador.id,
-        x: jugador.x,
-        y: jugador.y,
-        z: jugador.z,
-        yaw: jugador.yaw,
-        pitch: jugador.pitch,
+        x: Math.round(jugador.x * 100) / 100,
+        y: Math.round(jugador.y * 100) / 100,
+        z: Math.round(jugador.z * 100) / 100,
+        yaw: Math.round(jugador.yaw * 1000) / 1000,
+        pitch: Math.round(jugador.pitch * 1000) / 1000,
         crouch: jugador.crouch
       }); // Cerramos el contenedor objeto de jugador en snapshot
 
@@ -1348,7 +1350,6 @@ export class ZombieRoom extends DurableObject {
         // Abrimos condicional 'zombie_claw': valida alcance de garra, chaleco por golpes e infección/daño
         if (msg.type === "zombie_claw") {
           this.procesarGarra(server, player, msg);
-          return;
         } // Cerramos condicional 'zombie_claw'
       } catch (err) {
         console.error(`[ERROR] Paquete inválido del jugador ID ${player.id}:`, err.message, "| Crudo:", event.data);

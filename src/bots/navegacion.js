@@ -40,18 +40,6 @@ export function crearNavegacionBots(datosMapa) {
   const hojas0 = decodificar(c.hojas0, Int8Array);
   const raiz0 = c.modelos[0].nodosCasco[0];
 
-  // Abrimos función: true si el punto está dentro de algo sólido (pared, piso o cielo)
-  function puntoSolido(x, y, z) {
-    let n = raiz0;
-    // Abrimos bucle de descenso por el árbol
-    while (n >= 0) {
-      const p = nodos0[n * 3];
-      const d = planos[p * 4] * x + planos[p * 4 + 1] * y + planos[p * 4 + 2] * z - planos[p * 4 + 3];
-      n = d >= 0 ? nodos0[n * 3 + 1] : nodos0[n * 3 + 2];
-    } // Cerramos bucle de descenso
-    const contenido = hojas0[-(n + 1)];
-    return contenido === -2 || contenido === -6;
-  } // Cerramos función puntoSolido
 
   // Cajas de las paredes que son entidades (func_wall): también tapan la vista
   const cajasVista = [];
@@ -188,7 +176,6 @@ export function crearNavegacionBots(datosMapa) {
   // Techos levantados: los lugares de esos túneles que ahora tienen lugar para estar parado dejan de ser "agachados"
   // (y los tramos entre dos lugares así dejan de pedir agacharse), para que los bots caminen parados como el jugador
   const techosMapa = ((AJUSTES_MAPAS[datosMapa.mapa] || {}).techos) || [];
-  let liberados = 0;
   // Abrimos condicional: solo si el mapa tiene techos levantados
   if (techosMapa.length) {
     // Abrimos bucle sobre los lugares de la red
@@ -199,7 +186,6 @@ export function crearNavegacionBots(datosMapa) {
       // Abrimos condicional: entra la caja de parado (pies en el piso + 36, con 1 unidad de margen)
       if (col.hayLugar(1, [x, y, z + 37])) {
         agachados[n] = 0;
-        liberados++;
       } // Cerramos condicional de lugar para estar parado
     } // Cerramos bucle de lugares
     // Abrimos bucle sobre los tramos: "agachado" (2) entre dos lugares parados pasa a caminar (0)

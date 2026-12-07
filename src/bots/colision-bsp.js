@@ -6,7 +6,6 @@
 // === INICIO: Colisión BSP ===
 
 // Contenidos de las hojas del árbol de colisión
-const CONTENIDO_VACIO = -1;
 const CONTENIDO_SOLIDO = -2;
 const CONTENIDO_CIELO = -6;
 // Margen numérico del motor original (1/32 de unidad)

@@ -1087,7 +1087,6 @@ export class GestorBotsZP {
   // Abrimos método: dirección (en el mapa) para que la granada de hielo le pegue al zombie en el cuerpo
   // (explota al tocarlo). Calcula dónde va a estar al soltarla y prueba inclinaciones simulando el vuelo real
   apuntarHielo(cerebro, zombie, ahora, demora = 0) {
-    const nav = this.navegacion();
     const config = obtenerArmaServidor("hielo").granada;
     if (!config) return null;
     const yo = cerebro.est.origen;
@@ -1857,7 +1856,7 @@ export class GestorBotsZP {
     const ahora = Date.now() / 1000;
     // Ojos de los humanos que conoce (vistos u oídos en los últimos 3 s)
     const ojos = [];
-    for (const [id, m] of cerebro.memoria) if (ahora - m.t < 3) ojos.push([m.o[0], m.o[1], m.o[2] + OJOS_PARADO]);
+    for (const m of cerebro.memoria.values()) if (ahora - m.t < 3) ojos.push([m.o[0], m.o[1], m.o[2] + OJOS_PARADO]);
     if (cerebro.objetivo) ojos.push([cerebro.objetivo.o[0], cerebro.objetivo.o[1], cerebro.objetivo.o[2] + OJOS_PARADO]);
     const est = (this.estadisticas.cobertura ||= { pedidos: 0, encontradas: 0, sinHumanos: 0 });
     est.pedidos++;
