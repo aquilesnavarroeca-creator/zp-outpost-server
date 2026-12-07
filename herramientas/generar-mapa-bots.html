@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Generar mapa para los bots</title>
+<style>
+  body { background: #111; color: #ddd; font: 14px monospace; padding: 16px; }
+  #log { white-space: pre-wrap; }
+  a { color: #7cf; }
+</style>
+</head>
+<body>
+<h3>Generar red de caminos para los bots</h3>
+<p>Uso: abrí esta página desde un servidor local en la carpeta del proyecto con <code>?mapa=nombre</code>
+(lee <code>zp-outpost-client/maps/nombre.bsp</code>). Al terminar ofrece descargar <code>mapa-nombre.js</code>:
+copialo a <code>github/src/bots/</code>.</p>
+<div id="log"></div>
+<!-- El lector BSP del cliente es un script clásico (deja leerBsp30 global) -->
+<script src="../../zp-outpost-client/js/mapas/lector-bsp.js"></script>
+<script type="module">
+import { generarDatosMapaBots, armarArchivoMapaBots } from "./generar-mapa-bots.js";
+
+const caja = document.getElementById("log");
+const log = (texto) => { caja.textContent += texto + "\n"; console.log(texto); };
+const nombre = (new URLSearchParams(location.search).get("mapa") || "").replace(/[^\w-]/g, "");
+// Nombre del export: DATOS_MAPA_ZM_FOX_V2 para zm_fox_v2
+const nombreExport = "DATOS_MAPA_" + nombre.toUpperCase().replace(/-/g, "_");
+
+window.estadoGenerador = { listo: false, error: null };
+if (!nombre) {
+  log("Falta ?mapa=nombre en la dirección");
+} else {
+  const inicio = performance.now();
+  try {
+    const datos = await generarDatosMapaBots(nombre, { log });
+    const texto = armarArchivoMapaBots(datos, nombreExport);
+    window.estadoGenerador.datos = datos;
+    window.estadoGenerador.texto = texto;
+    const enlace = document.createElement("a");
+    enlace.href = URL.createObjectURL(new Blob([texto], { type: "text/javascript" }));
+    enlace.download = `mapa-${nombre}.js`;
+    enlace.textContent = `Descargar mapa-${nombre}.js (${Math.round(texto.length / 1024)} KB)`;
+    caja.after(enlace);
+    log(`Tiempo: ${Math.round((performance.now() - inicio) / 1000)} s`);
+  } catch (error) {
+    window.estadoGenerador.error = String(error && error.stack || error);
+    log("ERROR: " + window.estadoGenerador.error);
+  }
+  window.estadoGenerador.listo = true;
+}
+</script>
+</body>
+</html>

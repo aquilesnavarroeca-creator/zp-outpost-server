@@ -410,5 +410,16 @@ export const AJUSTES_MAPAS = {
       { techo: -136, subir: 18, caja: [271, 15, 497, 241] },      // hueco bajo del noreste (56 → 74 de alto)
       { techo: -40, subir: 4, caja: [271, 15, 497, 241] }         // túnel del medio, noreste (72 justo → 76 de alto)
     ] // Cerramos el contenedor array techos de zm_fox
-  } // Cerramos el contenedor objeto zm_fox
+  }, // Cerramos el contenedor objeto zm_fox
+  // zm_fox_v2 comparte estos túneles con zm_fox (mismas alturas y zonas); no tiene el "entrepiso alto" ni el túnel del este
+  zm_fox_v2: {
+    techos: [
+      { techo: -48, subir: 10, caja: [-497, -497, -431, -255] },  // túnel del medio, lado oeste
+      { techo: -48, subir: 10, caja: [-225, -497, -159, -255] },  // túnel del medio, lado este
+      { techo: -128, subir: 10, caja: [-753, 127, -527, 257] },   // túnel del piso, noroeste
+      { techo: -128, subir: 10, caja: [-497, -513, -431, -255] }, // túnel del piso, debajo del del medio
+      { techo: -136, subir: 18, caja: [271, 15, 497, 241] },      // hueco bajo del noreste
+      { techo: -40, subir: 4, caja: [271, 15, 497, 241] }         // túnel del medio, noreste
+    ] // Cerramos el contenedor array techos de zm_fox_v2
+  } // Cerramos el contenedor objeto zm_fox_v2
 }; // Cerramos el contenedor objeto AJUSTES_MAPAS

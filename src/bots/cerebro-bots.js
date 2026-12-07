@@ -6,7 +6,7 @@
 import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, CONFIG_MUNICION, CLASES_ZOMBIES_SERVIDOR } from "../config.js";
 import { simularMovimientoCS } from "./colision-bsp.js";
 import { crearNavegacionBots } from "./navegacion.js";
-import { DATOS_MAPA_ZM_FOX } from "./mapa-zm_fox.js";
+import { DATOS_MAPA_ZM_FOX_V2 } from "./mapa-zm_fox_v2.js";
 
 // === INICIO: Ajustes de los bots ===
 // Abrimos el contenedor objeto AJUSTES_BOTS (podés tocar estos valores para hacerlos más fáciles o difíciles)
@@ -245,7 +245,7 @@ export class GestorBotsZP {
 
   // Abrimos método: la navegación se arma la primera vez que se necesita
   navegacion() {
-    if (!this.nav) this.nav = crearNavegacionBots(DATOS_MAPA_ZM_FOX);
+    if (!this.nav) this.nav = crearNavegacionBots(DATOS_MAPA_ZM_FOX_V2);
     return this.nav;
   } // Cerramos método navegacion
 
