@@ -67,12 +67,36 @@ function crearColisionBsp(datos) {
         } // Cerramos condicional de tipo de entidad
     } // Cerramos bucle de entidades
 
+    // Techos levantados (AJUSTES_MAPAS): el techo de un túnel bajo a altura "techo" es, para cada casco, un plano
+    // horizontal a "techo - mitad de alto del casco" (36 parado, 18 agachado). Dentro de la caja de ese túnel
+    // corremos ese plano hacia arriba lo que se levantó el techo, así la colisión coincide con lo que se ve.
+    const corrimientosPlano = new Map(); // índice de plano -> [{ x0, y0, x1, y1, subir }]
+    // Abrimos bucle sobre los techos a levantar
+    for (const a of datos.ajustesTechos || []) {
+        // Abrimos bucle sobre las alturas que usan los cascos parado (36) y agachado (18)
+        for (const mitad of [36, 18]) {
+            const d = a.techo - mitad;
+            // Abrimos bucle sobre los planos horizontales del mapa
+            for (let p = 0; p < tiposPlano.length; p++) {
+                if (tiposPlano[p] !== 2 || Math.abs(planos[p * 4 + 3] - d) > 0.01) continue;
+                if (!corrimientosPlano.has(p)) corrimientosPlano.set(p, []);
+                corrimientosPlano.get(p).push({ x0: a.caja[0], y0: a.caja[1], x1: a.caja[2], y1: a.caja[3], subir: a.subir });
+            } // Cerramos bucle de planos
+        } // Cerramos bucle de cascos
+    } // Cerramos bucle de techos
+
     // Abrimos función: distancia de un punto a un plano (los tipos 0-2 son planos alineados a un eje)
     function distanciaPlano(indicePlano, x, y, z) {
         const tipo = tiposPlano[indicePlano];
-        const d = planos[indicePlano * 4 + 3];
+        let d = planos[indicePlano * 4 + 3];
         if (tipo === 0) return x - d;
         if (tipo === 1) return y - d;
+        // Abrimos condicional: plano de un techo levantado (solo cuenta dentro de su caja)
+        if (tipo === 2 && corrimientosPlano.size && corrimientosPlano.has(indicePlano)) {
+            for (const c of corrimientosPlano.get(indicePlano)) {
+                if (x >= c.x0 && x <= c.x1 && y >= c.y0 && y <= c.y1) { d += c.subir; break; }
+            }
+        } // Cerramos condicional de techo levantado
         if (tipo === 2) return z - d;
         return planos[indicePlano * 4] * x + planos[indicePlano * 4 + 1] * y + planos[indicePlano * 4 + 2] * z - d;
     } // Cerramos función distanciaPlano
@@ -186,7 +210,47 @@ function crearColisionBsp(datos) {
         return true;
     } // Cerramos función hayLugar
 
-    return { trazar, hayLugar, escaleras };
+    // --- Techos levantados para el casco de parado: en un túnel de 64 de alto el mapa compilado no tiene ningún
+    // lugar libre para el casco de parado (72), así que no hay techo que correr. Pero la caja de parado es exactamente
+    // dos cajas de agachado (36) una arriba de la otra: dentro de esas zonas probamos el casco de agachado (que sí
+    // tiene el techo corrido) 18 unidades más abajo y 18 más arriba. Afuera de las zonas no cambia nada.
+    const zonasTechos = (datos.ajustesTechos || []).map((a) => a.caja);
+    // Abrimos función: ¿el rectángulo (x, y) entre a y b toca alguna zona de techo levantado? (con margen del casco)
+    function tocaZonaTecho(a, b) {
+        const x0 = Math.min(a[0], b[0]) - 16, x1 = Math.max(a[0], b[0]) + 16;
+        const y0 = Math.min(a[1], b[1]) - 16, y1 = Math.max(a[1], b[1]) + 16;
+        return zonasTechos.some((c) => x1 >= c[0] && x0 <= c[2] && y1 >= c[1] && y0 <= c[3]);
+    } // Cerramos función tocaZonaTecho
+    const CASCO_PARADO = 1, CASCO_AGACHADO = 3;
+    // Abrimos función: trazado del casco de parado armado con dos de agachado (abajo y arriba)
+    function trazarParadoCompuesto(a, b) {
+        const abajo = trazar(CASCO_AGACHADO, [a[0], a[1], a[2] - 18], [b[0], b[1], b[2] - 18]);
+        const arriba = trazar(CASCO_AGACHADO, [a[0], a[1], a[2] + 18], [b[0], b[1], b[2] + 18]);
+        const r = arriba.fraccion < abajo.fraccion ? arriba : abajo;
+        const f = r.fraccion;
+        // Abrimos el contenedor objeto resultado (el fin vuelve al centro del casco de parado)
+        return {
+            fraccion: f,
+            fin: (abajo.todoSolido || arriba.todoSolido) ? [a[0], a[1], a[2]] : [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f],
+            normal: r.normal,
+            todoSolido: abajo.todoSolido || arriba.todoSolido,
+            empiezaSolido: abajo.empiezaSolido || arriba.empiezaSolido
+        }; // Cerramos el contenedor objeto resultado
+    } // Cerramos función trazarParadoCompuesto
+    // Abrimos función pública: trazado que usa el casco compuesto dentro de las zonas de techo levantado
+    function trazarConTechos(indiceCasco, a, b) {
+        if (indiceCasco === CASCO_PARADO && zonasTechos.length && tocaZonaTecho(a, b)) return trazarParadoCompuesto(a, b);
+        return trazar(indiceCasco, a, b);
+    } // Cerramos función trazarConTechos
+    // Abrimos función pública: ¿hay lugar? (casco compuesto dentro de las zonas de techo levantado)
+    function hayLugarConTechos(indiceCasco, p) {
+        if (indiceCasco === CASCO_PARADO && zonasTechos.length && tocaZonaTecho(p, p)) {
+            return hayLugar(CASCO_AGACHADO, [p[0], p[1], p[2] - 18]) && hayLugar(CASCO_AGACHADO, [p[0], p[1], p[2] + 18]);
+        } // Cerramos condicional de zona
+        return hayLugar(indiceCasco, p);
+    } // Cerramos función hayLugarConTechos
+
+    return { trazar: trazarConTechos, hayLugar: hayLugarConTechos, escaleras };
 } // Cerramos la función crearColisionBsp
 
 // Abrimos función auxiliar: quita de la velocidad la parte que va contra el plano (como PM_ClipVelocity)
@@ -318,8 +382,10 @@ function moverJugadorBsp(col, estado, dt) {
 
     // --- ¿Estamos parados sobre algo? (miramos 2 unidades abajo; si veníamos caminando, "pegamos" al piso al bajar escalones)
     let enSuelo = false;
-    // Abrimos condicional: solo buscamos piso si no estamos subiendo
-    if (vel[2] <= 0.01) {
+    // Abrimos condicional: solo buscamos piso si no venimos subiendo rápido (como PM_CategorizePosition: más de
+    // 180 u/s hacia arriba es un salto). Caminando cuesta arriba la velocidad queda apenas positiva al deslizar por la
+    // rampa: antes eso contaba como "en el aire" y el jugador casi no podía avanzar (frenaba el control aéreo)
+    if (vel[2] <= 180) {
         const distancia = estado.enSuelo ? ALTURA_ESCALON : 2;
         const abajo = col.trazar(casco, origen, [origen[0], origen[1], origen[2] - distancia]);
         // Abrimos condicional: piso caminable debajo
@@ -330,7 +396,7 @@ function moverJugadorBsp(col, estado, dt) {
                 if (estado.enSuelo) subioEscalon += abajo.fin[2] - origen[2];
                 origen[2] = abajo.fin[2];
             } // Cerramos condicional de pegado al piso
-            if (vel[2] < 0) vel[2] = 0;
+            vel[2] = 0;
         } // Cerramos condicional de piso caminable
     } // Cerramos condicional de búsqueda de piso
 

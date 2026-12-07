@@ -1,6 +1,7 @@
 // server/src/bots/navegacion.js — Mapa para los bots: colisión, red de caminos (A*) y línea de visión
 // Todo trabaja en UNIDADES DE GOLDSRC (Z arriba). Conversión al mundo del juego: x = gx*escala, y = gz*escala, z = -gy*escala
 import { crearColisionBsp } from "./colision-bsp.js";
+import { AJUSTES_MAPAS } from "../../public/compartido/reglas.js";
 
 // Abrimos función auxiliar que convierte base64 en un arreglo tipado
 function decodificar(base64, Tipo) {
@@ -28,7 +29,9 @@ export function crearNavegacionBots(datosMapa) {
       tiposPlano: decodificar(c.tiposPlano, Int32Array),
       modelos: c.modelos
     },
-    entidades: c.entidades
+    entidades: c.entidades,
+    // Techos de túneles levantados (los mismos que aplica el cliente al dibujar el mapa)
+    ajustesTechos: ((AJUSTES_MAPAS[datosMapa.mapa] || {}).techos) || []
   });
 
   // --- Árbol visual (hull 0) para saber si un punto ve a otro
@@ -181,6 +184,31 @@ export function crearNavegacionBots(datosMapa) {
   const agachados = decodificar(nv.agachados, Uint8Array);
   const cantidad = pos.length / 3;
   const spawns = nv.spawns.slice();
+
+  // Techos levantados: los lugares de esos túneles que ahora tienen lugar para estar parado dejan de ser "agachados"
+  // (y los tramos entre dos lugares así dejan de pedir agacharse), para que los bots caminen parados como el jugador
+  const techosMapa = ((AJUSTES_MAPAS[datosMapa.mapa] || {}).techos) || [];
+  let liberados = 0;
+  // Abrimos condicional: solo si el mapa tiene techos levantados
+  if (techosMapa.length) {
+    // Abrimos bucle sobre los lugares de la red
+    for (let n = 0; n < cantidad; n++) {
+      if (agachados[n] !== 1) continue;
+      const x = pos[n * 3], y = pos[n * 3 + 1], z = pos[n * 3 + 2];
+      if (!techosMapa.some((a) => x >= a.caja[0] && x <= a.caja[2] && y >= a.caja[1] && y <= a.caja[3])) continue;
+      // Abrimos condicional: entra la caja de parado (pies en el piso + 36, con 1 unidad de margen)
+      if (col.hayLugar(1, [x, y, z + 37])) {
+        agachados[n] = 0;
+        liberados++;
+      } // Cerramos condicional de lugar para estar parado
+    } // Cerramos bucle de lugares
+    // Abrimos bucle sobre los tramos: "agachado" (2) entre dos lugares parados pasa a caminar (0)
+    for (let n = 0; n < cantidad; n++) {
+      for (let k = offsets[n]; k < offsets[n + 1]; k++) {
+        if (tipos[k] === 2 && !agachados[n] && !agachados[destinos[k]]) tipos[k] = 0;
+      }
+    } // Cerramos bucle de tramos
+  } // Cerramos condicional de techos levantados
   // Bunkers: { ancla, nodos[], altura, entradas, cupo } ordenados del mejor al peor escondite
   const bunkers = nv.bunkers || [];
 

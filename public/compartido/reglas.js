@@ -392,3 +392,23 @@ export function obtenerArmaActivaDeLoadout(loadout) {
 } // Cerramos la función auxiliar obtenerArmaActivaDeLoadout
 
 // === FIN: Valores por defecto y funciones auxiliares ===
+
+// Abrimos el contenedor objeto AJUSTES_MAPAS: retoques a la forma de los mapas .bsp que se aplican al cargarlos,
+// igual en el cliente (lo que se ve y la colisión) y en el servidor (colisión y caminos de los bots).
+// "techos": túneles/escondites tan bajos que había que entrar agachado; se levanta su techo para que un jugador
+// (y un zombie) pase parado. techo = altura actual del techo (unidades de GoldSrc), subir = cuánto se levanta,
+// caja = [xMin, yMin, xMax, yMax] de la zona (solo se toca el techo que está a esa altura dentro de la caja)
+export const AJUSTES_MAPAS = {
+  zm_fox: {
+    techos: [
+      { techo: -48, subir: 10, caja: [-497, -497, -431, -255] },  // túnel del medio, lado oeste (64 → 74 de alto)
+      { techo: -48, subir: 10, caja: [-225, -497, -159, -255] },  // túnel del medio, lado este
+      { techo: -128, subir: 10, caja: [-753, 127, -527, 257] },   // túnel del piso, noroeste
+      { techo: 16, subir: 26, caja: [-497, -497, -127, -271] },   // entrepiso alto (48 → 74 de alto)
+      { techo: -128, subir: 10, caja: [527, -385, 625, 1] },      // túnel del piso, este
+      { techo: -128, subir: 10, caja: [-497, -513, -431, -255] }, // túnel del piso, debajo del del medio
+      { techo: -136, subir: 18, caja: [271, 15, 497, 241] },      // hueco bajo del noreste (56 → 74 de alto)
+      { techo: -40, subir: 4, caja: [271, 15, 497, 241] }         // túnel del medio, noreste (72 justo → 76 de alto)
+    ] // Cerramos el contenedor array techos de zm_fox
+  } // Cerramos el contenedor objeto zm_fox
+}; // Cerramos el contenedor objeto AJUSTES_MAPAS
