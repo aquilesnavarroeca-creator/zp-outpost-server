@@ -10,7 +10,6 @@ export const modoNemesis = {
   iniciar(room, jugadoresActivos) {
     const idx = Math.floor(Math.random() * jugadoresActivos.length);
     const nemesis = jugadoresActivos[idx];
-    // Abrimos condicional: si !nemesis
     if (!nemesis) {
       return;
     } // Cerramos condicional de seguridad

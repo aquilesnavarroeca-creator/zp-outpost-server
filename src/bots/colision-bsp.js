@@ -12,7 +12,6 @@ const CONTENIDO_CIELO = -6;
 const EPSILON_DISTANCIA = 0.03125;
 
 // Medidas del jugador de CS 1.6 en unidades (el origen es el centro de la caja)
-// Abrimos contenedor objeto CASCOS_JUGADOR
 const CASCOS_JUGADOR = {
     parado: { indice: 1, mitadAlto: 36 },
     agachado: { indice: 3, mitadAlto: 18 }
@@ -23,7 +22,6 @@ const ALTURA_ESCALON = 18;      // sv_stepsize
 const NORMAL_SUELO_MINIMA = 0.7; // Pendiente máxima caminable (~45°)
 
 // Entidades con geometría que bloquean al jugador
-// Abrimos contenedor array (argumento de Set)
 const ENTIDADES_BRUSH_SOLIDAS = new Set([
     "func_wall", "func_wall_toggle", "func_breakable", "func_door", "func_door_rotating", "func_pushable",
     "func_rotating", "func_train", "func_tracktrain", "func_plat", "func_button", "func_conveyor", "func_vehicle"
@@ -59,16 +57,14 @@ function crearColisionBsp(datos) {
         const origen = (ent.origin || "0 0 0").split(/\s+/).map(Number);
         // Abrimos condicional: escaleras aparte, sólidos con casco válido a la lista de colisión
         if (ent.classname === "func_ladder") {
-            // Abrimos contenedor objeto (argumento de escaleras.push)
             escaleras.push({
                 min: modelo.min.map((v, k) => v + origen[k]),
                 max: modelo.max.map((v, k) => v + origen[k])
-            }); // Cerramos contenedor objeto (argumento de escaleras.push)
+            });
         } else if (ENTIDADES_BRUSH_SOLIDAS.has(ent.classname)) {
             if (ent.zhlt_noclip === "1" || ent.zhlt_invisible === "1") continue;
             const nc = modelo.nodosCasco;
             if (nc && nc[1] === -1 && nc[2] === -1 && nc[3] === -1) continue;
-            // Abrimos contenedor objeto (argumento de solidos.push)
             solidos.push({
                 modelo,
                 origen,
@@ -79,7 +75,7 @@ function crearColisionBsp(datos) {
                 maxX: modelo.max[0] + origen[0],
                 maxY: modelo.max[1] + origen[1],
                 maxZ: modelo.max[2] + origen[2]
-            }); // Cerramos contenedor objeto (argumento de solidos.push)
+            });
         } // Cerramos condicional de tipo de entidad
     } // Cerramos bucle de entidades
 
@@ -107,22 +103,19 @@ function crearColisionBsp(datos) {
         let d = planos[indicePlano * 4 + 3];
         if (tipo === 0) return x - d;
         if (tipo === 1) return y - d;
-        // Abrimos condicional: si tipo === 2
         if (tipo === 2) {
             // Abrimos condicional: plano de un techo levantado (solo cuenta dentro de su caja)
             if (tieneCorrimientos) {
                 const lista = corrimientosPorPlano[indicePlano];
-                // Abrimos condicional: si lista
                 if (lista) {
-                    // Abrimos bucle: for (let i = 0; i < lista.length; i++)
                     for (let i = 0; i < lista.length; i++) {
                         const c = lista[i];
                         if (x >= c.x0 && x <= c.x1 && y >= c.y0 && y <= c.y1) { d += c.subir; break; }
-                    } // Cerramos bucle (for (let i = 0; i < lista.length; i++))
-                } // Cerramos condicional (lista)
+                    }
+                }
             } // Cerramos condicional de techo levantado
             return z - d;
-        } // Cerramos condicional (tipo === 2)
+        }
         return planos[indicePlano * 4] * x + planos[indicePlano * 4 + 1] * y + planos[indicePlano * 4 + 2] * z - d;
     } // Cerramos función distanciaPlano
 
@@ -220,10 +213,9 @@ function crearColisionBsp(datos) {
         // Abrimos bucle sobre el mundo y las entidades sólidas (con rechazo AABB)
         for (let i = 0; i < solidos.length; i++) {
             const s = solidos[i];
-            // Abrimos condicional: si !s.esMundo
             if (!s.esMundo) {
                 if (segMaxX < s.minX || segMinX > s.maxX || segMaxY < s.minY || segMinY > s.maxY || segMaxZ < s.minZ || segMinZ > s.maxZ) continue;
-            } // Cerramos condicional (!s.esMundo)
+            }
             const raiz = s.modelo.nodosCasco[indiceCasco];
             if (raiz === -1) continue;
             const ox = s.origen[0], oy = s.origen[1], oz = s.origen[2];
@@ -239,12 +231,11 @@ function crearColisionBsp(datos) {
             // Abrimos condicional: nos quedamos con el choque más cercano
             if (trScratch.todoSolido || trScratch.fraccion < mejor.fraccion) {
                 mejor.fraccion = trScratch.todoSolido ? 0 : trScratch.fraccion;
-                // Abrimos condicional: si trScratch.todoSolido
                 if (trScratch.todoSolido) {
                     mejor.fin[0] = ax; mejor.fin[1] = ay; mejor.fin[2] = az;
                 } else {
                     mejor.fin[0] = trScratch.fin[0] + ox; mejor.fin[1] = trScratch.fin[1] + oy; mejor.fin[2] = trScratch.fin[2] + oz;
-                } // Cerramos condicional (trScratch.todoSolido)
+                }
                 mejor.normal[0] = trScratch.normal[0]; mejor.normal[1] = trScratch.normal[1]; mejor.normal[2] = trScratch.normal[2];
                 mejor.todoSolido = trScratch.todoSolido;
             } // Cerramos condicional de choque más cercano
@@ -261,10 +252,9 @@ function crearColisionBsp(datos) {
         // Abrimos bucle sobre el mundo y las entidades sólidas (con rechazo AABB)
         for (let i = 0; i < solidos.length; i++) {
             const s = solidos[i];
-            // Abrimos condicional: si !s.esMundo
             if (!s.esMundo) {
                 if (px + padXY < s.minX || px - padXY > s.maxX || py + padXY < s.minY || py - padXY > s.maxY || pz + padZ < s.minZ || pz - padZ > s.maxZ) continue;
-            } // Cerramos condicional (!s.esMundo)
+            }
             const raiz = s.modelo.nodosCasco[indiceCasco];
             if (raiz === -1) continue;
             if (contenidoEnNodo(raiz, px - s.origen[0], py - s.origen[1], pz - s.origen[2]) === CONTENIDO_SOLIDO) return false;
@@ -278,25 +268,23 @@ function crearColisionBsp(datos) {
     // tiene el techo corrido) 18 unidades más abajo y 18 más arriba. Afuera de las zonas no cambia nada.
     const zonasTechos = (datos.ajustesTechos || []).map((a) => a.caja);
     let ztMinX = Infinity, ztMinY = Infinity, ztMaxX = -Infinity, ztMaxY = -Infinity;
-    // Abrimos bucle: for (let i = 0; i < zonasTechos.length; i++)
     for (let i = 0; i < zonasTechos.length; i++) {
         const c = zonasTechos[i];
         if (c[0] < ztMinX) ztMinX = c[0];
         if (c[1] < ztMinY) ztMinY = c[1];
         if (c[2] > ztMaxX) ztMaxX = c[2];
         if (c[3] > ztMaxY) ztMaxY = c[3];
-    } // Cerramos bucle (for (let i = 0; i < zonasTechos.length; i++))
+    }
     const _aComp = [0, 0, 0], _bComp = [0, 0, 0], _pComp = [0, 0, 0];
     // Abrimos función: ¿el rectángulo (x, y) entre a y b toca alguna zona de techo levantado? (con margen del casco)
     function tocaZonaTecho(a, b) {
         const x0 = (a[0] < b[0] ? a[0] : b[0]) - 16, x1 = (a[0] > b[0] ? a[0] : b[0]) + 16;
         const y0 = (a[1] < b[1] ? a[1] : b[1]) - 16, y1 = (a[1] > b[1] ? a[1] : b[1]) + 16;
         if (x1 < ztMinX || x0 > ztMaxX || y1 < ztMinY || y0 > ztMaxY) return false;
-        // Abrimos bucle: for (let i = 0; i < zonasTechos.length; i++)
         for (let i = 0; i < zonasTechos.length; i++) {
             const c = zonasTechos[i];
             if (x1 >= c[0] && x0 <= c[2] && y1 >= c[1] && y0 <= c[3]) return true;
-        } // Cerramos bucle (for (let i = 0; i < zonasTechos.length; i++))
+        }
         return false;
     } // Cerramos función tocaZonaTecho
     const CASCO_PARADO = 1, CASCO_AGACHADO = 3;
@@ -325,7 +313,6 @@ function crearColisionBsp(datos) {
     } // Cerramos función trazarConTechos
     // Abrimos función pública: ¿hay lugar? (casco compuesto dentro de las zonas de techo levantado)
     function hayLugarConTechos(indiceCasco, p) {
-        // Abrimos condicional: si indiceCasco === CASCO_PARADO && zonasTechos.length && tocaZ…
         if (indiceCasco === CASCO_PARADO && zonasTechos.length && tocaZonaTecho(p, p)) {
             _pComp[0] = p[0]; _pComp[1] = p[1]; _pComp[2] = p[2] - 18;
             if (!hayLugar(CASCO_AGACHADO, _pComp)) return false;
@@ -416,7 +403,6 @@ function deslizarBsp(col, casco, origen, vel, dt) {
 // Abrimos la función principal de movimiento (todo en unidades de GoldSrc)
 // estado = { origen: [x,y,z] centro de la caja, vel: [x,y,z], enSuelo, agachado (pedido), agachadoReal }
 // Devuelve { enSuelo, agachado, subioEscalon (unidades), aterrizo (velocidad z previa) }
-// Abrimos función moverJugadorBsp
 function moverJugadorBsp(col, estado, dt, enEscalera = false) {
     const origen = estado.origen;
     const vel = estado.vel;
@@ -458,7 +444,6 @@ function moverJugadorBsp(col, estado, dt, enEscalera = false) {
         const res1 = deslizarBsp(col, casco, origen, vel, dt);
 
         // Solo probamos subir escalón si el intento directo chocó contra algo (si pasó libre, el escalón nunca avanza más)
-        // Abrimos condicional: si res1.choco
         if (res1.choco) {
             const aox = origen[0], aoy = origen[1], aoz = origen[2];
             const avx = vel[0], avy = vel[1], avz = vel[2];
@@ -525,10 +510,8 @@ function destrabarBsp(col, casco, origen) {
         // Abrimos bucle sobre las 26 direcciones alrededor (primero hacia arriba)
         for (let iz = 0; iz < 3; iz++) {
             const dz = _DIRS_DESTRABE_Z[iz];
-            // Abrimos bucle: for (let ix = 0; ix < 3; ix++)
             for (let ix = 0; ix < 3; ix++) {
                 const dx = _DIRS_DESTRABE_XY[ix];
-                // Abrimos bucle: for (let iy = 0; iy < 3; iy++)
                 for (let iy = 0; iy < 3; iy++) {
                     const dy = _DIRS_DESTRABE_XY[iy];
                     if (!dx && !dy && !dz) continue;
@@ -540,8 +523,8 @@ function destrabarBsp(col, casco, origen) {
                         origen[0] = _pruebaDestrabe[0]; origen[1] = _pruebaDestrabe[1]; origen[2] = _pruebaDestrabe[2];
                         return true;
                     } // Cerramos condicional de lugar libre
-                } // Cerramos bucle (for (let iy = 0; iy < 3; iy++))
-            } // Cerramos bucle (for (let ix = 0; ix < 3; ix++))
+                }
+            }
         } // Cerramos bucle de direcciones
     } // Cerramos bucle de distancias
     return false;
@@ -552,7 +535,6 @@ function tocaEscaleraBsp(col, origen, agachado) {
     const mitadAlto = agachado ? CASCOS_JUGADOR.agachado.mitadAlto : CASCOS_JUGADOR.parado.mitadAlto;
     // Abrimos bucle de escaleras (media caja de 16 + 4 unidades de margen: muchas escaleras están pegadas a una pared sólida)
     for (const e of col.escaleras) {
-        // Abrimos condicional: si origen[0] + 20 > e.min[0] && origen[0] - 20 < e.max[0] && o…
         if (origen[0] + 20 > e.min[0] && origen[0] - 20 < e.max[0] &&
             origen[1] + 20 > e.min[1] && origen[1] - 20 < e.max[1] &&
             origen[2] + mitadAlto + 1 > e.min[2] && origen[2] - mitadAlto - 1 < e.max[2]) return true;
@@ -596,7 +578,6 @@ function acelerarCS(vel, dirX, dirY, velDeseada, aceleracion, dt, tope = Infinit
 // Abrimos la función principal: un paso de movimiento como CS 1.6 (todo en unidades de GoldSrc)
 // ent = { adelante, lado (-1..1), dirX, dirY (adelante horizontal), saltar (recién apretado), agachar, caminar,
 //         multVelocidad, multGravedad, mirandoArriba (para escaleras) }
-// Abrimos función simularMovimientoCS
 function simularMovimientoCS(col, est, ent, dt) {
     const cv = CVARS_MOVIMIENTO_CS;
     const vel = est.vel;
@@ -609,7 +590,6 @@ function simularMovimientoCS(col, est, ent, dt) {
     if (largo > 0) { wx /= largo; wy /= largo; }
     const multVel = ent.multVelocidad ?? 1;
     let velDeseada = largo > 0 ? cv.velocidadMax * multVel : 0;
-    // Abrimos condicional: si est.agachadoReal && est.enSuelo
     if (est.agachadoReal && est.enSuelo) velDeseada *= cv.factorAgachado;
     else if (ent.caminar) velDeseada *= cv.factorCaminar;
 
