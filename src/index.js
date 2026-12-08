@@ -61,12 +61,13 @@ export class ZombieRoom extends DurableObject {
   // Abrimos el método auxiliar que envía un paquete JSON a un socket individual sin propagar excepciones si se cerró
   enviarASocket(socket, data) {
     if (!socket || socket.esBot || typeof socket.send !== "function") return false;
+    // Abrimos bloque try/catch
     try {
       socket.send(JSON.stringify(data));
       return true;
     } catch (e) {
       return false;
-    }
+    } // Cerramos bloque try/catch
   } // Cerramos el método enviarASocket
 
   // Abrimos el método auxiliar idempotente que limpia un jugador desconectado (o con error de handshake)
@@ -76,6 +77,7 @@ export class ZombieRoom extends DurableObject {
     this.playersById.delete(player.id);
     this.socketsReales.delete(socket);
 
+    // Abrimos condicional: si emitirLeave
     if (emitirLeave) {
       // Abrimos el contenedor objeto paqueteLeave
       const paqueteLeave = {
@@ -187,6 +189,7 @@ export class ZombieRoom extends DurableObject {
       player.congelado = null;
       this.broadcast({ type: "unfreeze", id: player.id }); // paquete de fin del congelamiento
     } // Cerramos condicional de hielo
+    // Abrimos condicional: si esRolHumano(nuevoRol)
     if (esRolHumano(nuevoRol)) {
       this.granadas.recargarAlSerHumano(player);
     } else if (player.granadas) {
@@ -203,6 +206,7 @@ export class ZombieRoom extends DurableObject {
       const claseH = obtenerClaseHumana(player.humanClass);
       player.humanClass = claseH.id;
       player.humanModel = claseH.modelId;
+      // Abrimos condicional: si !player.loadout
       if (!player.loadout) {
         player.loadout = crearLoadoutInicial();
       } // Cerramos condicional de inicialización de loadout
@@ -214,6 +218,7 @@ export class ZombieRoom extends DurableObject {
     } // Cerramos condicional de ajuste de modelo y arma por bando
 
     // Si es un bot, limpiamos estado residual del rol anterior (puesto, objetivo, memoria, camino, granada)
+    // Abrimos condicional: si this.bots && typeof this.bots.alCambiarRol === "function"
     if (this.bots && typeof this.bots.alCambiarRol === "function") {
       this.bots.alCambiarRol(player);
     } // Cerramos condicional de notificación de cambio de rol a bots
@@ -245,6 +250,7 @@ export class ZombieRoom extends DurableObject {
     } // Cerramos bucle while de subida de nivel
 
     // Enviamos stats solo a jugadores reales (evita alocar y serializar JSON para sockets falsos de bots)
+    // Abrimos condicional: si socket && !socket.esBot
     if (socket && !socket.esBot) {
       // Abrimos el contenedor objeto paqueteStats para actualizar el HUD del jugador
       const paqueteStats = {
@@ -258,7 +264,7 @@ export class ZombieRoom extends DurableObject {
         levelUp: subioDeNivel
       }; // Cerramos el contenedor objeto paqueteStats
       this.enviarASocket(socket, paqueteStats);
-    }
+    } // Cerramos condicional (socket && !socket.esBot)
 
     // Abrimos condicional: si subió de nivel, avisamos al resto de la sala
     if (subioDeNivel) {
@@ -293,6 +299,7 @@ export class ZombieRoom extends DurableObject {
     player.comboEndTime = 0;
 
     // Notificamos cierre de combo solo a jugadores reales (sin JSON.stringify para bots)
+    // Abrimos condicional: si socket && !socket.esBot
     if (socket && !socket.esBot) {
       // Abrimos el contenedor objeto paqueteFinCombo
       const paqueteFinCombo = {
@@ -302,7 +309,7 @@ export class ZombieRoom extends DurableObject {
         apGanados
       }; // Cerramos el contenedor objeto paqueteFinCombo
       this.enviarASocket(socket, paqueteFinCombo);
-    }
+    } // Cerramos condicional (socket && !socket.esBot)
 
     // Abrimos condicional: entregamos los Ammo Packs si alcanzó al menos 1 AP
     if (apGanados > 0) {
@@ -330,6 +337,7 @@ export class ZombieRoom extends DurableObject {
     } // Cerramos condicional de estado PLAYING
 
     const modoCfg = obtenerConfigModo(this.roundMode);
+    // Abrimos condicional: si !modoCfg.respawnZombies
     if (!modoCfg.respawnZombies) {
       return;
     } // Cerramos condicional de modo sin respawn
@@ -341,11 +349,12 @@ export class ZombieRoom extends DurableObject {
       if (!p.alive && p.respawnAt > 0 && ahora >= p.respawnAt) {
         this.aplicarRolJugador(p, ROLES.ZOMBIE, { isFirstZombie: false });
         // Reubicamos en un spawn libre del mapa (bots y jugadores reales, para no quedar en la posición de muerte)
+        // Abrimos condicional: si p.bot
         if (p.bot) {
           this.bots.reubicarSiEsBot(p);
         } else if (this.bots && typeof this.bots.ubicarJugadorEnSpawn === "function") {
           this.bots.ubicarJugadorEnSpawn(p);
-        }
+        } // Cerramos condicional (p.bot)
 
         // Abrimos el contenedor objeto paqueteRespawn enviado a toda la sala (incluye posición del spawn)
         const paqueteRespawn = {
@@ -482,6 +491,7 @@ export class ZombieRoom extends DurableObject {
     this.granadas.actualizar(0.05, ahoraSeg);
 
     // Si hubo disparos visuales en este tick, los mandamos agrupados en 1 solo paquete
+    // Abrimos condicional: si this.colaDisparos.length > 0
     if (this.colaDisparos.length > 0) {
       const paqueteDisparos = { type: "fire_batch", list: this.colaDisparos };
       this.colaDisparos = [];
@@ -516,21 +526,24 @@ export class ZombieRoom extends DurableObject {
 
     // Abrimos condicional: si nadie se movió o hay solo 1 jugador en la sala, no emitimos nada
     const cantidad = listaMovimientos.length;
+    // Abrimos condicional: si cantidad === 0 || this.players.size < 2
     if (cantidad === 0 || this.players.size < 2) {
       return;
     } // Cerramos condicional de snapshot vacío o sala individual
 
     // Empaquetamos el snapshot en binario reutilizando el buffer prealocado (opcode 1 + uint32 ts + uint16 count + 13B/jugador)
     const bytes = 7 + cantidad * 13;
+    // Abrimos condicional: si bytes > this._snapBuf.byteLength
     if (bytes > this._snapBuf.byteLength) {
       this._snapBuf = new ArrayBuffer(bytes);
       this._snapView = new DataView(this._snapBuf);
       this._snapU8 = new Uint8Array(this._snapBuf);
-    }
+    } // Cerramos condicional (bytes > this._snapBuf.byteLength)
     const view = this._snapView;
     view.setUint8(0, 1);
     view.setUint32(1, ahoraMs >>> 0, true);
     view.setUint16(5, cantidad, true);
+    // Abrimos bucle: for (let i = 0; i < cantidad; i++)
     for (let i = 0; i < cantidad; i++) {
       const j = listaMovimientos[i];
       const off = 7 + i * 13;
@@ -547,7 +560,7 @@ export class ZombieRoom extends DurableObject {
       view.setInt16(off + 8, clamp16(Math.round(yawNorm * 1000)), true);
       view.setInt16(off + 10, clamp16(Math.round(pitchNorm * 1000)), true);
       view.setUint8(off + 12, (j.crouch ? 1 : 0) | (j.inAir ? 2 : 0));
-    }
+    } // Cerramos bucle (for (let i = 0; i < cantidad; i++))
 
     // Si solo se movió 1 jugador lo excluimos del broadcast; si se movieron 2 o más enviamos 1 paquete a cada uno
     const excluirSocket = cantidad === 1 ? socketUnicoMovido : null;
@@ -735,6 +748,7 @@ export class ZombieRoom extends DurableObject {
 
   // Abrimos el método que verifica si algún bando ya ganó (contemplando desconexiones, modos y respawns)
   verificarFinDeRonda(opciones = {}) {
+    // Abrimos condicional: si this.roundState !== "PLAYING"
     if (this.roundState !== "PLAYING") {
       return;
     } // Cerramos condicional de validación de estado PLAYING
@@ -748,6 +762,7 @@ export class ZombieRoom extends DurableObject {
     for (const p of this.players.values()) {
       // Abrimos condicional: si está muerto pero esperando respawn de zombie, lo contabilizamos
       if (!p.alive) {
+        // Abrimos condicional: si p.respawnAt > 0
         if (p.respawnAt > 0) {
           zombiesEsperandoRespawn++;
         } // Cerramos condicional de respawn pendiente
@@ -767,14 +782,17 @@ export class ZombieRoom extends DurableObject {
     const moduloModo = obtenerModuloModo(this.roundMode);
 
     // Caso 1: quedaron 0 humanos y 0 zombies vivos (sin nadie esperando respawn) -> empate real sin ganador
+    // Abrimos condicional: si humanosVivos === 0 && zombiesVivos === 0 && zombiesEsperand…
     if (humanosVivos === 0 && zombiesVivos === 0 && zombiesEsperandoRespawn === 0) {
       this.finalizarRonda("NONE", "RONDA EMPATADA");
       return;
     } // Cerramos condicional de empate real
 
     // Caso 2: no quedan humanos vivos
+    // Abrimos condicional: si humanosVivos === 0 && (zombiesVivos > 0 || zombiesEsperando…
     if (humanosVivos === 0 && (zombiesVivos > 0 || zombiesEsperandoRespawn > 0)) {
       // Si fue por desconexión del último humano, no regalamos victoria al bando zombie/nemesis
+      // Abrimos condicional: si opciones.porDesconexion
       if (opciones.porDesconexion) {
         this.finalizarRonda("NONE", "RONDA CANCELADA: SE FUE EL ÚLTIMO HUMANO");
       } else {
@@ -784,12 +802,15 @@ export class ZombieRoom extends DurableObject {
     } // Cerramos condicional de 0 humanos vivos
 
     // Caso 3: no quedan zombies/nemesis vivos ni nadie esperando respawn
+    // Abrimos condicional: si zombiesVivos === 0 && zombiesEsperandoRespawn === 0 && huma…
     if (zombiesVivos === 0 && zombiesEsperandoRespawn === 0 && humanosVivos > 0) {
       // Si se desconectó el único zombie/nemesis vivo, el modo decide si elige un reemplazo; si no se puede, se cancela
+      // Abrimos condicional: si opciones.porDesconexion
       if (opciones.porDesconexion) {
+        // Abrimos condicional: si moduloModo.alDesconectarUltimoZombie(this, candidatosHumano…
         if (moduloModo.alDesconectarUltimoZombie(this, candidatosHumanos)) {
           return;
-        }
+        } // Cerramos condicional (moduloModo.alDesconectarUltimoZombie(th…)
         this.finalizarRonda("NONE", "RONDA CANCELADA: SE FUE EL ÚLTIMO ZOMBIE");
         return;
       } // Cerramos condicional de desconexión del último zombie
@@ -804,6 +825,7 @@ export class ZombieRoom extends DurableObject {
     this.roundTimer = CONFIG_SALA.roundEndPauseSeconds;
 
     // Limpiamos respawns pendientes para que nadie reviva durante la pausa de fin de ronda
+    // Abrimos bucle: for (const p of this.players.values())
     for (const p of this.players.values()) {
       p.respawnAt = 0;
     } // Cerramos bucle de limpieza de respawnAt
@@ -825,11 +847,12 @@ export class ZombieRoom extends DurableObject {
 
   // Abrimos el método auxiliar que genera un ID único dentro del rango Uint16 (1..65535) del snapshot binario
   generarIdJugador() {
+    // Abrimos bucle: for (let i = 0; i < 65535; i++)
     for (let i = 0; i < 65535; i++) {
       const candidato = this.nextId;
       this.nextId = (this.nextId % 65535) + 1;
       if (!this.buscarJugadorPorId(candidato)) return candidato;
-    }
+    } // Cerramos bucle (for (let i = 0; i < 65535; i++))
     return this.nextId++;
   } // Cerramos el método generarIdJugador
 
@@ -890,6 +913,7 @@ export class ZombieRoom extends DurableObject {
 
     // Validamos cadencia mínima y que no esté recargando (para evitar ráfagas alteradas)
     const ahoraSeg = Date.now() / 1000;
+    // Abrimos condicional: si !player.bot
     if (!player.bot) {
       if (player.recargandoHasta && ahoraSeg < player.recargandoHasta - 0.15) return;
       const cadenciaMin = (armaAtacante.fireRate || 0.08) * 0.65;
@@ -902,6 +926,7 @@ export class ZombieRoom extends DurableObject {
     let dy = Number(msg.dy) || 0;
     let dz = Number(msg.dz) || 0;
     const largoDir = Math.hypot(dx, dy, dz);
+    // Abrimos condicional: si Number.isFinite(largoDir) && largoDir > 1e-4
     if (Number.isFinite(largoDir) && largoDir > 1e-4) {
       dx /= largoDir; dy /= largoDir; dz /= largoDir;
     } else {
@@ -936,6 +961,7 @@ export class ZombieRoom extends DurableObject {
   // Abrimos el método común de daño a un Zombie/Nemesis (balas y fuego).
   // "socket"/"atacante" pueden ser null (por ejemplo, el que tiró la granada se fue): el daño se aplica igual pero
   // nadie suma combo ni Ammo Packs. Opciones: arma, cabeza, dx/dy/dz (dirección del impacto), fuego, atacanteId
+  // Abrimos método aplicarDanioAZombie
   aplicarDanioAZombie(socket, atacante, victima, danio, opciones = {}) {
     if (!victima.alive || !esRolZombie(victima.role)) return;
     victima.hp = Math.max(0, victima.hp - danio);
@@ -964,8 +990,10 @@ export class ZombieRoom extends DurableObject {
       atacante.comboEndTime = Date.now() + CONFIG_SALA.comboWindowMs;
 
       // Enviamos paqueteCombo solo a atacantes humanos reales (los bots igual acumulan daño y cobran AP al cerrar combo)
+      // Abrimos condicional: si !socket.esBot
       if (!socket.esBot) {
         const apBase = Math.floor(atacante.comboDamage / CONFIG_SALA.damagePerAp);
+        // Abrimos contenedor objeto paqueteCombo
         const paqueteCombo = {
           type: "combo_update",
           damage: atacante.comboDamage,
@@ -973,7 +1001,7 @@ export class ZombieRoom extends DurableObject {
           apEstimados: apBase + (atacante.comboDamage >= 1000 ? 2 : 0)
         }; // Cerramos el contenedor objeto paqueteCombo
         this.enviarASocket(socket, paqueteCombo);
-      }
+      } // Cerramos condicional (!socket.esBot)
     } // Cerramos condicional de combo
 
     // Abrimos condicional: si la vida del objetivo llegó a 0, procesamos la eliminación y posible respawn
@@ -1036,6 +1064,7 @@ export class ZombieRoom extends DurableObject {
     if (distancia <= alcanceGarra) {
       // Validamos línea de visión en el BSP (ojos o pecho) para evitar zarpazos a través de paredes o techos
       const nav = this.bots && typeof this.bots.navegacion === "function" ? this.bots.navegacion() : null;
+      // Abrimos condicional: si nav
       if (nav) {
         const ojosA = nav.desdeMundo(player.x, player.y, player.z);
         const ojosV = nav.desdeMundo(victima.x, victima.y, victima.z);
@@ -1069,6 +1098,7 @@ export class ZombieRoom extends DurableObject {
       // Abrimos condicional: si puede infectar, contagiamos; si no (ej. Nemesis), aplicamos daño letal
       if (puedeInfectar) {
         // Si la víctima (humana real o bot) estaba dentro de un bunker, avisamos a los bots que ese bunker cayó
+        // Abrimos condicional: si this.bots && typeof this.bots.registrarBunkerCaido === "fun…
         if (this.bots && typeof this.bots.registrarBunkerCaido === "function") {
           this.bots.registrarBunkerCaido(victima);
         } // Cerramos condicional de aviso de bunker caído
@@ -1144,10 +1174,12 @@ export class ZombieRoom extends DurableObject {
     } // Cerramos condicional de verificación WebSocket
 
     // Si la sala llegó al tope con bots, liberamos 1 bot para que entre una persona real (hasta 32 personas)
+    // Abrimos condicional: si this.players.size >= CONFIG_SALA.maxPlayers && this.contarJ…
     if (this.players.size >= CONFIG_SALA.maxPlayers && this.contarJugadoresReales() < CONFIG_SALA.maxPlayers) {
+      // Abrimos condicional: si this.bots && typeof this.bots.quitarUnBot === "function"
       if (this.bots && typeof this.bots.quitarUnBot === "function") {
         this.bots.quitarUnBot();
-      }
+      } // Cerramos condicional (this.bots && typeof this.bots.quitarUnB…)
     } // Cerramos liberación de cupo de bot
 
     // Abrimos condicional: rechazamos nuevas conexiones si la sala alcanzó el tope de 32 jugadores
@@ -1213,6 +1245,7 @@ export class ZombieRoom extends DurableObject {
     }); // Cerramos el listener 'close' del WebSocket
 
     // Enviamos welcome de forma segura; si el socket ya falló, revertimos el alta de inmediato sin emitir join
+    // Abrimos condicional: si !this.enviarASocket(server, paqueteWelcome)
     if (!this.enviarASocket(server, paqueteWelcome)) {
       this.limpiarConexionJugador(server, player, false);
       try { server.close(1011, "Error al enviar bienvenida"); } catch (e) {}
@@ -1266,6 +1299,7 @@ export class ZombieRoom extends DurableObject {
       // Abrimos condicional 'move': guardamos posición/mirada y marcamos dirtyMove para el próximo snapshot (20 Hz)
         if (msg.type === "move" && player.alive && player.role !== ROLES.SPECTATOR) {
           // Un zombie totalmente congelado por hielo no puede mover su posición en el servidor
+          // Abrimos condicional: si this.granadas.estaCongelado(player)
           if (this.granadas.estaCongelado(player)) {
             return;
           } // Cerramos bloqueo de movimiento congelado
@@ -1277,6 +1311,7 @@ export class ZombieRoom extends DurableObject {
 
           // Abrimos condicional: ignoramos paquetes con coordenadas inválidas, NaN o fuera de límites seguros
           const LIMITE_COORD_MUNDO = 10000;
+          // Abrimos condicional: si !Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isF…
           if (
             !Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nz) ||
             Math.abs(nx) > LIMITE_COORD_MUNDO || Math.abs(ny) > LIMITE_COORD_MUNDO || Math.abs(nz) > LIMITE_COORD_MUNDO
@@ -1322,6 +1357,7 @@ export class ZombieRoom extends DurableObject {
           // Abrimos condicional: validamos que el ID recibido exista en el catálogo y cumpla el nivel del jugador
           if (typeof msg.weapon === "string" && Object.prototype.hasOwnProperty.call(CATALOGO_ARMAS_SERVIDOR, msg.weapon)) {
             const armaElegida = CATALOGO_ARMAS_SERVIDOR[msg.weapon];
+            // Abrimos condicional: si armaElegida && player.level >= armaElegida.minLevel
             if (armaElegida && player.level >= armaElegida.minLevel) {
               const slotDestino = SLOTS_ARMAS_VALIDOS.includes(armaElegida.slot) ? armaElegida.slot : "primary";
               player.loadout[slotDestino] = armaElegida.id;
@@ -1329,6 +1365,7 @@ export class ZombieRoom extends DurableObject {
               // Si está jugando con rol que usa armas y está vivo, la equipamos en mano (si es granada, solo si le queda)
               const equiparAhora = msg.equipNow !== false;
               const puedeEquipar = armaElegida.tipo !== "granada" || this.granadas.cantidad(player, armaElegida.id) > 0;
+              // Abrimos condicional: si player.stats && player.stats.hasWeapon && player.alive && e…
               if (player.stats && player.stats.hasWeapon && player.alive && equiparAhora && puedeEquipar) {
                 player.weapon = armaElegida.id;
                 // Igual que en weapon_switch: un instante en que se lo ve sacando el arma
@@ -1369,11 +1406,13 @@ export class ZombieRoom extends DurableObject {
             // Abrimos condicional: selección por slot o por ID de arma
             if (typeof msg.slot === "string" && SLOTS_ARMAS_VALIDOS.includes(msg.slot)) {
               const idEnSlot = player.loadout[msg.slot];
+              // Abrimos condicional: si idEnSlot && Object.prototype.hasOwnProperty.call(CATALOGO_A…
               if (idEnSlot && Object.prototype.hasOwnProperty.call(CATALOGO_ARMAS_SERVIDOR, idEnSlot)) {
                 armaObjetivo = CATALOGO_ARMAS_SERVIDOR[idEnSlot];
               } // Cerramos condicional de slot ocupado
             } else if (typeof msg.weapon === "string" && Object.prototype.hasOwnProperty.call(CATALOGO_ARMAS_SERVIDOR, msg.weapon)) {
               const candidata = CATALOGO_ARMAS_SERVIDOR[msg.weapon];
+              // Abrimos condicional: si candidata && player.level >= candidata.minLevel
               if (candidata && player.level >= candidata.minLevel) {
                 armaObjetivo = candidata;
                 cambioPorId = true;
@@ -1387,10 +1426,11 @@ export class ZombieRoom extends DurableObject {
             } // Cerramos condicional de granada disponible
             // Abrimos condicional: si encontramos un arma válida y distinta a la actual, sincronizamos el cambio
             if (armaObjetivo && player.weapon !== armaObjetivo.id) {
+              // Abrimos condicional: si cambioPorId
               if (cambioPorId) {
                 const slotFinal = SLOTS_ARMAS_VALIDOS.includes(armaObjetivo.slot) ? armaObjetivo.slot : "primary";
                 player.loadout[slotFinal] = armaObjetivo.id;
-              }
+              } // Cerramos condicional (cambioPorId)
               player.weapon = armaObjetivo.id;
               player.recargandoHasta = 0;
               // Ventana en la que se lo ve sacando el arma (señal visible que aprovechan los zombies expertos)
@@ -1405,14 +1445,16 @@ export class ZombieRoom extends DurableObject {
               }; // Cerramos el contenedor objeto paqueteCambioArma
 
               this.broadcast(paqueteCambioArma);
+              // Abrimos condicional: si cambioPorId
               if (cambioPorId) {
+                // Abrimos contenedor objeto (argumento de this.enviarASocket)
                 this.enviarASocket(server, {
                   type: "loadout_update",
                   loadout: player.loadout,
                   weapon: player.weapon,
                   playerStats: player.stats
-                });
-              }
+                }); // Cerramos contenedor objeto (argumento de this.enviarASocket)
+              } // Cerramos condicional (cambioPorId)
             } // Cerramos condicional de emisión de weapon_switch
           } // Cerramos condicional de validación de rol con arma y vivo
           return;
@@ -1426,6 +1468,7 @@ export class ZombieRoom extends DurableObject {
             // Abrimos condicional: verificamos existencia y nivel requerido
             if (claseH && player.level >= claseH.minLevel) {
               // Si la ronda ya está jugando y el jugador está vivo como Humano, diferimos el cambio
+              // Abrimos condicional: si this.roundState === "PLAYING" && player.alive && esRolHuman…
               if (this.roundState === "PLAYING" && player.alive && esRolHumano(player.role)) {
                 player.nextHumanClass = claseH.id;
                 // Abrimos contenedor objeto paquetePendienteH
@@ -1440,10 +1483,11 @@ export class ZombieRoom extends DurableObject {
                 player.humanClass = claseH.id;
                 player.humanModel = claseH.modelId;
                 player.nextHumanClass = null;
+                // Abrimos condicional: si esRolHumano(player.role)
                 if (esRolHumano(player.role)) {
                   player.stats = calcularStatsJugador(player);
                   if (player.alive) player.hp = player.stats.maxHp;
-                }
+                } // Cerramos condicional (esRolHumano(player.role))
 
                 // Abrimos el contenedor objeto confirmacionClaseH
                 const confirmacionClaseH = {
@@ -1567,14 +1611,16 @@ export class ZombieRoom extends DurableObject {
   // Abrimos el método broadcastBinario para enviar un ArrayBuffer (snapshot compacto) a los sockets reales
   broadcastBinario(buffer, excludeSocket = null) {
     if (this.socketsReales.size === 0) return;
+    // Abrimos bucle: for (const socket of this.socketsReales)
     for (const socket of this.socketsReales) {
       if (socket === excludeSocket) continue;
+      // Abrimos bloque try/catch
       try {
         socket.send(buffer);
       } catch (e) {
         // Ignoramos errores de socket cerrado
-      }
-    }
+      } // Cerramos bloque try/catch
+    } // Cerramos bucle (for (const socket of this.socketsReales))
   } // Cerramos el método broadcastBinario
 } // Cerramos la clase DurableObject ZombieRoom
 
@@ -1604,9 +1650,10 @@ export default {
       for (const [clave, valor] of Object.entries(CABECERAS_CORS)) {
         cabeceras.set(clave, valor);
       } // Cerramos bucle de cabeceras CORS
+      // Abrimos condicional: si respuestaArchivo.ok
       if (respuestaArchivo.ok) {
         cabeceras.set("Content-Type", "text/javascript; charset=utf-8");
-      }
+      } // Cerramos condicional (respuestaArchivo.ok)
       // Evitamos que el navegador use una versión vieja de las reglas después de un deploy
       cabeceras.set("Cache-Control", "no-cache");
       return new Response(respuestaArchivo.body, { status: respuestaArchivo.status, headers: cabeceras });
