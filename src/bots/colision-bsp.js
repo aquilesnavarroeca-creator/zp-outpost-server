@@ -44,9 +44,9 @@ function crearColisionBsp(datos) {
         nodoHijos[i * 2 + 1] = vista.getInt16(lC.pos + i * 8 + 6, true);
     } // Cerramos bucle de clipnodes
 
-    // Modelos que bloquean: el mundo (0) + entidades sólidas, con su desplazamiento de origen
+    // Modelos que bloquean: el mundo (0) + entidades sólidas con AABB precalculado para broadphase
     // Abrimos el contenedor array solidos
-    const solidos = [{ modelo: modelos[0], origen: [0, 0, 0] }]; // Cerramos el contenedor array solidos
+    const solidos = [{ modelo: modelos[0], origen: [0, 0, 0], esMundo: true, minX: -Infinity, minY: -Infinity, minZ: -Infinity, maxX: Infinity, maxY: Infinity, maxZ: Infinity }]; // Cerramos el contenedor array solidos
     // Abrimos el contenedor array escaleras (cajas de func_ladder en unidades)
     const escaleras = []; // Cerramos el contenedor array escaleras
     // Abrimos bucle de entidades con modelo propio
@@ -55,21 +55,33 @@ function crearColisionBsp(datos) {
         if (!m || !modelos[Number(m[1])]) continue;
         const modelo = modelos[Number(m[1])];
         const origen = (ent.origin || "0 0 0").split(/\s+/).map(Number);
-        // Abrimos condicional: escaleras aparte, sólidos a la lista de colisión
+        // Abrimos condicional: escaleras aparte, sólidos con casco válido a la lista de colisión
         if (ent.classname === "func_ladder") {
             escaleras.push({
                 min: modelo.min.map((v, k) => v + origen[k]),
                 max: modelo.max.map((v, k) => v + origen[k])
             });
         } else if (ENTIDADES_BRUSH_SOLIDAS.has(ent.classname)) {
-            solidos.push({ modelo, origen });
+            if (ent.zhlt_noclip === "1" || ent.zhlt_invisible === "1") continue;
+            const nc = modelo.nodosCasco;
+            if (nc && nc[1] === -1 && nc[2] === -1 && nc[3] === -1) continue;
+            solidos.push({
+                modelo,
+                origen,
+                esMundo: false,
+                minX: modelo.min[0] + origen[0],
+                minY: modelo.min[1] + origen[1],
+                minZ: modelo.min[2] + origen[2],
+                maxX: modelo.max[0] + origen[0],
+                maxY: modelo.max[1] + origen[1],
+                maxZ: modelo.max[2] + origen[2]
+            });
         } // Cerramos condicional de tipo de entidad
     } // Cerramos bucle de entidades
 
-    // Techos levantados (AJUSTES_MAPAS): el techo de un túnel bajo a altura "techo" es, para cada casco, un plano
-    // horizontal a "techo - mitad de alto del casco" (36 parado, 18 agachado). Dentro de la caja de ese túnel
-    // corremos ese plano hacia arriba lo que se levantó el techo, así la colisión coincide con lo que se ve.
-    const corrimientosPlano = new Map(); // índice de plano -> [{ x0, y0, x1, y1, subir }]
+    // Techos levantados (AJUSTES_MAPAS): array plano por índice de plano (evita Map.has/get en cada nodo del árbol)
+    const corrimientosPorPlano = new Array(tiposPlano.length);
+    let tieneCorrimientos = false;
     // Abrimos bucle sobre los techos a levantar
     for (const a of datos.ajustesTechos || []) {
         // Abrimos bucle sobre las alturas que usan los cascos parado (36) y agachado (18)
@@ -78,8 +90,9 @@ function crearColisionBsp(datos) {
             // Abrimos bucle sobre los planos horizontales del mapa
             for (let p = 0; p < tiposPlano.length; p++) {
                 if (tiposPlano[p] !== 2 || Math.abs(planos[p * 4 + 3] - d) > 0.01) continue;
-                if (!corrimientosPlano.has(p)) corrimientosPlano.set(p, []);
-                corrimientosPlano.get(p).push({ x0: a.caja[0], y0: a.caja[1], x1: a.caja[2], y1: a.caja[3], subir: a.subir });
+                if (!corrimientosPorPlano[p]) corrimientosPorPlano[p] = [];
+                corrimientosPorPlano[p].push({ x0: a.caja[0], y0: a.caja[1], x1: a.caja[2], y1: a.caja[3], subir: a.subir });
+                tieneCorrimientos = true;
             } // Cerramos bucle de planos
         } // Cerramos bucle de cascos
     } // Cerramos bucle de techos
@@ -90,13 +103,19 @@ function crearColisionBsp(datos) {
         let d = planos[indicePlano * 4 + 3];
         if (tipo === 0) return x - d;
         if (tipo === 1) return y - d;
-        // Abrimos condicional: plano de un techo levantado (solo cuenta dentro de su caja)
-        if (tipo === 2 && corrimientosPlano.size && corrimientosPlano.has(indicePlano)) {
-            for (const c of corrimientosPlano.get(indicePlano)) {
-                if (x >= c.x0 && x <= c.x1 && y >= c.y0 && y <= c.y1) { d += c.subir; break; }
-            }
-        } // Cerramos condicional de techo levantado
-        if (tipo === 2) return z - d;
+        if (tipo === 2) {
+            // Abrimos condicional: plano de un techo levantado (solo cuenta dentro de su caja)
+            if (tieneCorrimientos) {
+                const lista = corrimientosPorPlano[indicePlano];
+                if (lista) {
+                    for (let i = 0; i < lista.length; i++) {
+                        const c = lista[i];
+                        if (x >= c.x0 && x <= c.x1 && y >= c.y0 && y <= c.y1) { d += c.subir; break; }
+                    }
+                }
+            } // Cerramos condicional de techo levantado
+            return z - d;
+        }
         return planos[indicePlano * 4] * x + planos[indicePlano * 4 + 1] * y + planos[indicePlano * 4 + 2] * z - d;
     } // Cerramos función distanciaPlano
 
@@ -176,35 +195,69 @@ function crearColisionBsp(datos) {
         return false;
     } // Cerramos función trazarRecursivo
 
+    // Objeto de trabajo reutilizado en cada sólido dentro de trazar (evita 25 alocaciones por trazado)
+    const trScratch = { fraccion: 1, fin: [0, 0, 0], normal: [0, 0, 0], todoSolido: true, empiezaSolido: false };
+
     // Abrimos función pública: mueve la caja del casco de "a" a "b" y devuelve dónde choca primero
     function trazar(indiceCasco, a, b) {
+        const ax = a[0], ay = a[1], az = a[2];
+        const bx = b[0], by = b[1], bz = b[2];
+        const padXY = indiceCasco === 0 ? 2 : (indiceCasco === 2 ? 36 : 18);
+        const padZ = indiceCasco === 0 ? 2 : (indiceCasco === 3 ? 20 : 38);
+        const segMinX = (ax < bx ? ax : bx) - padXY, segMaxX = (ax > bx ? ax : bx) + padXY;
+        const segMinY = (ay < by ? ay : by) - padXY, segMaxY = (ay > by ? ay : by) + padXY;
+        const segMinZ = (az < bz ? az : bz) - padZ, segMaxZ = (az > bz ? az : bz) + padZ;
+
         // Abrimos el contenedor objeto resultado
-        const mejor = { fraccion: 1, fin: [b[0], b[1], b[2]], normal: [0, 0, 0], todoSolido: false, empiezaSolido: false };
-        // Abrimos bucle sobre el mundo y las entidades sólidas
-        for (const { modelo, origen } of solidos) {
-            const raiz = modelo.nodosCasco[indiceCasco];
-            const tr = { fraccion: 1, fin: [b[0], b[1], b[2]], normal: [0, 0, 0], todoSolido: true, empiezaSolido: false };
+        const mejor = { fraccion: 1, fin: [bx, by, bz], normal: [0, 0, 0], todoSolido: false, empiezaSolido: false };
+        // Abrimos bucle sobre el mundo y las entidades sólidas (con rechazo AABB)
+        for (let i = 0; i < solidos.length; i++) {
+            const s = solidos[i];
+            if (!s.esMundo) {
+                if (segMaxX < s.minX || segMinX > s.maxX || segMaxY < s.minY || segMinY > s.maxY || segMaxZ < s.minZ || segMinZ > s.maxZ) continue;
+            }
+            const raiz = s.modelo.nodosCasco[indiceCasco];
+            if (raiz === -1) continue;
+            const ox = s.origen[0], oy = s.origen[1], oz = s.origen[2];
+            trScratch.fraccion = 1;
+            trScratch.fin[0] = bx - ox; trScratch.fin[1] = by - oy; trScratch.fin[2] = bz - oz;
+            trScratch.normal[0] = 0; trScratch.normal[1] = 0; trScratch.normal[2] = 0;
+            trScratch.todoSolido = true;
+            trScratch.empiezaSolido = false;
             trazarRecursivo(raiz, raiz, 0, 1,
-                a[0] - origen[0], a[1] - origen[1], a[2] - origen[2],
-                b[0] - origen[0], b[1] - origen[1], b[2] - origen[2], tr);
-            if (tr.todoSolido) tr.empiezaSolido = true;
+                ax - ox, ay - oy, az - oz,
+                bx - ox, by - oy, bz - oz, trScratch);
+            if (trScratch.todoSolido) trScratch.empiezaSolido = true;
             // Abrimos condicional: nos quedamos con el choque más cercano
-            if (tr.todoSolido || tr.fraccion < mejor.fraccion) {
-                mejor.fraccion = tr.todoSolido ? 0 : tr.fraccion;
-                mejor.fin = tr.todoSolido ? [a[0], a[1], a[2]] : [tr.fin[0] + origen[0], tr.fin[1] + origen[1], tr.fin[2] + origen[2]];
-                mejor.normal = tr.normal;
-                mejor.todoSolido = tr.todoSolido;
+            if (trScratch.todoSolido || trScratch.fraccion < mejor.fraccion) {
+                mejor.fraccion = trScratch.todoSolido ? 0 : trScratch.fraccion;
+                if (trScratch.todoSolido) {
+                    mejor.fin[0] = ax; mejor.fin[1] = ay; mejor.fin[2] = az;
+                } else {
+                    mejor.fin[0] = trScratch.fin[0] + ox; mejor.fin[1] = trScratch.fin[1] + oy; mejor.fin[2] = trScratch.fin[2] + oz;
+                }
+                mejor.normal[0] = trScratch.normal[0]; mejor.normal[1] = trScratch.normal[1]; mejor.normal[2] = trScratch.normal[2];
+                mejor.todoSolido = trScratch.todoSolido;
             } // Cerramos condicional de choque más cercano
-            if (tr.empiezaSolido) mejor.empiezaSolido = true;
+            if (trScratch.empiezaSolido) mejor.empiezaSolido = true;
         } // Cerramos bucle de sólidos
         return mejor;
     } // Cerramos función trazar
 
     // Abrimos función pública: true si la caja del casco entra en ese punto sin tocar nada sólido
     function hayLugar(indiceCasco, p) {
-        // Abrimos bucle sobre el mundo y las entidades sólidas
-        for (const { modelo, origen } of solidos) {
-            if (contenidoEnNodo(modelo.nodosCasco[indiceCasco], p[0] - origen[0], p[1] - origen[1], p[2] - origen[2]) === CONTENIDO_SOLIDO) return false;
+        const px = p[0], py = p[1], pz = p[2];
+        const padXY = indiceCasco === 0 ? 2 : (indiceCasco === 2 ? 36 : 18);
+        const padZ = indiceCasco === 0 ? 2 : (indiceCasco === 3 ? 20 : 38);
+        // Abrimos bucle sobre el mundo y las entidades sólidas (con rechazo AABB)
+        for (let i = 0; i < solidos.length; i++) {
+            const s = solidos[i];
+            if (!s.esMundo) {
+                if (px + padXY < s.minX || px - padXY > s.maxX || py + padXY < s.minY || py - padXY > s.maxY || pz + padZ < s.minZ || pz - padZ > s.maxZ) continue;
+            }
+            const raiz = s.modelo.nodosCasco[indiceCasco];
+            if (raiz === -1) continue;
+            if (contenidoEnNodo(raiz, px - s.origen[0], py - s.origen[1], pz - s.origen[2]) === CONTENIDO_SOLIDO) return false;
         } // Cerramos bucle de sólidos
         return true;
     } // Cerramos función hayLugar
@@ -214,17 +267,34 @@ function crearColisionBsp(datos) {
     // dos cajas de agachado (36) una arriba de la otra: dentro de esas zonas probamos el casco de agachado (que sí
     // tiene el techo corrido) 18 unidades más abajo y 18 más arriba. Afuera de las zonas no cambia nada.
     const zonasTechos = (datos.ajustesTechos || []).map((a) => a.caja);
+    let ztMinX = Infinity, ztMinY = Infinity, ztMaxX = -Infinity, ztMaxY = -Infinity;
+    for (let i = 0; i < zonasTechos.length; i++) {
+        const c = zonasTechos[i];
+        if (c[0] < ztMinX) ztMinX = c[0];
+        if (c[1] < ztMinY) ztMinY = c[1];
+        if (c[2] > ztMaxX) ztMaxX = c[2];
+        if (c[3] > ztMaxY) ztMaxY = c[3];
+    }
+    const _aComp = [0, 0, 0], _bComp = [0, 0, 0], _pComp = [0, 0, 0];
     // Abrimos función: ¿el rectángulo (x, y) entre a y b toca alguna zona de techo levantado? (con margen del casco)
     function tocaZonaTecho(a, b) {
-        const x0 = Math.min(a[0], b[0]) - 16, x1 = Math.max(a[0], b[0]) + 16;
-        const y0 = Math.min(a[1], b[1]) - 16, y1 = Math.max(a[1], b[1]) + 16;
-        return zonasTechos.some((c) => x1 >= c[0] && x0 <= c[2] && y1 >= c[1] && y0 <= c[3]);
+        const x0 = (a[0] < b[0] ? a[0] : b[0]) - 16, x1 = (a[0] > b[0] ? a[0] : b[0]) + 16;
+        const y0 = (a[1] < b[1] ? a[1] : b[1]) - 16, y1 = (a[1] > b[1] ? a[1] : b[1]) + 16;
+        if (x1 < ztMinX || x0 > ztMaxX || y1 < ztMinY || y0 > ztMaxY) return false;
+        for (let i = 0; i < zonasTechos.length; i++) {
+            const c = zonasTechos[i];
+            if (x1 >= c[0] && x0 <= c[2] && y1 >= c[1] && y0 <= c[3]) return true;
+        }
+        return false;
     } // Cerramos función tocaZonaTecho
     const CASCO_PARADO = 1, CASCO_AGACHADO = 3;
     // Abrimos función: trazado del casco de parado armado con dos de agachado (abajo y arriba)
     function trazarParadoCompuesto(a, b) {
-        const abajo = trazar(CASCO_AGACHADO, [a[0], a[1], a[2] - 18], [b[0], b[1], b[2] - 18]);
-        const arriba = trazar(CASCO_AGACHADO, [a[0], a[1], a[2] + 18], [b[0], b[1], b[2] + 18]);
+        _aComp[0] = a[0]; _aComp[1] = a[1]; _aComp[2] = a[2] - 18;
+        _bComp[0] = b[0]; _bComp[1] = b[1]; _bComp[2] = b[2] - 18;
+        const abajo = trazar(CASCO_AGACHADO, _aComp, _bComp);
+        _aComp[2] = a[2] + 18; _bComp[2] = b[2] + 18;
+        const arriba = trazar(CASCO_AGACHADO, _aComp, _bComp);
         const r = arriba.fraccion < abajo.fraccion ? arriba : abajo;
         const f = r.fraccion;
         // Abrimos el contenedor objeto resultado (el fin vuelve al centro del casco de parado)
@@ -244,7 +314,10 @@ function crearColisionBsp(datos) {
     // Abrimos función pública: ¿hay lugar? (casco compuesto dentro de las zonas de techo levantado)
     function hayLugarConTechos(indiceCasco, p) {
         if (indiceCasco === CASCO_PARADO && zonasTechos.length && tocaZonaTecho(p, p)) {
-            return hayLugar(CASCO_AGACHADO, [p[0], p[1], p[2] - 18]) && hayLugar(CASCO_AGACHADO, [p[0], p[1], p[2] + 18]);
+            _pComp[0] = p[0]; _pComp[1] = p[1]; _pComp[2] = p[2] - 18;
+            if (!hayLugar(CASCO_AGACHADO, _pComp)) return false;
+            _pComp[2] = p[2] + 18;
+            return hayLugar(CASCO_AGACHADO, _pComp);
         } // Cerramos condicional de zona
         return hayLugar(indiceCasco, p);
     } // Cerramos función hayLugarConTechos
@@ -262,51 +335,69 @@ function recortarVelocidadBsp(vel, normal, rebote = 1.0) {
     } // Cerramos bucle de ejes
 } // Cerramos función recortarVelocidadBsp
 
+// Buffers temporales reutilizados por deslizarBsp / moverJugadorBsp / destrabarBsp (evitan GC en 20-120 Hz)
+const _finDeslizar = [0, 0, 0];
+const _planosDeslizar = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]];
+const _resDeslizar = { trabado: false, chocoPiso: false, choco: false };
+const _candBsp = [0, 0, 0];
+const _finBsp = [0, 0, 0];
+const _o2Bsp = [0, 0, 0];
+const _v2Bsp = [0, 0, 0];
+const _pruebaDestrabe = [0, 0, 0];
+const _DIRS_DESTRABE_Z = [1, 0, -1];
+const _DIRS_DESTRABE_XY = [0, 1, -1];
+
 // Abrimos función: mueve el origen deslizando por paredes (como PM_FlyMove), hasta 4 choques por paso
 function deslizarBsp(col, casco, origen, vel, dt) {
     let tiempo = dt;
-    // Abrimos el contenedor array de planos tocados en este paso
-    const planosTocados = []; // Cerramos el contenedor array planosTocados
-    const velInicial = vel.slice();
+    let cantPlanos = 0;
+    const vi0 = vel[0], vi1 = vel[1], vi2 = vel[2];
     let chocoPiso = false;
+    let choco = false;
     // Abrimos bucle de rebotes
     for (let intento = 0; intento < 4; intento++) {
         if (!vel[0] && !vel[1] && !vel[2]) break;
-        const fin = [origen[0] + vel[0] * tiempo, origen[1] + vel[1] * tiempo, origen[2] + vel[2] * tiempo];
-        const tr = col.trazar(casco, origen, fin);
+        _finDeslizar[0] = origen[0] + vel[0] * tiempo;
+        _finDeslizar[1] = origen[1] + vel[1] * tiempo;
+        _finDeslizar[2] = origen[2] + vel[2] * tiempo;
+        const tr = col.trazar(casco, origen, _finDeslizar);
         // Abrimos condicional: quedamos trabados dentro de algo sólido
         if (tr.todoSolido) {
-            vel[0] = vel[1] = 0;
-            vel[2] = 0;
-            return { trabado: true, chocoPiso };
+            vel[0] = vel[1] = vel[2] = 0;
+            _resDeslizar.trabado = true; _resDeslizar.chocoPiso = chocoPiso; _resDeslizar.choco = true;
+            return _resDeslizar;
         } // Cerramos condicional de trabado
         // Abrimos condicional: avanzamos lo que se pudo
         if (tr.fraccion > 0) {
             origen[0] = tr.fin[0]; origen[1] = tr.fin[1]; origen[2] = tr.fin[2];
-            planosTocados.length = 0;
+            cantPlanos = 0;
         } // Cerramos condicional de avance
         if (tr.fraccion === 1) break;
+        choco = true;
         if (tr.normal[2] >= NORMAL_SUELO_MINIMA) chocoPiso = true;
         tiempo -= tiempo * tr.fraccion;
-        planosTocados.push(tr.normal.slice());
+        const pSlot = _planosDeslizar[cantPlanos < 4 ? cantPlanos : 3];
+        pSlot[0] = tr.normal[0]; pSlot[1] = tr.normal[1]; pSlot[2] = tr.normal[2];
+        if (cantPlanos < 4) cantPlanos++;
 
         // Recortamos contra el último plano y verificamos que no empuje contra los anteriores
         recortarVelocidadBsp(vel, tr.normal);
         // Abrimos condicional: esquina entre dos planos -> nos deslizamos por la arista
-        if (planosTocados.length >= 2) {
-            const [a, b] = planosTocados.slice(-2);
-            const arista = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-            const largo = Math.hypot(arista[0], arista[1], arista[2]) || 1;
-            const d = (arista[0] * vel[0] + arista[1] * vel[1] + arista[2] * vel[2]) / (largo * largo);
-            vel[0] = arista[0] * d; vel[1] = arista[1] * d; vel[2] = arista[2] * d;
+        if (cantPlanos >= 2) {
+            const a = _planosDeslizar[cantPlanos - 2], b = _planosDeslizar[cantPlanos - 1];
+            const ax = a[1] * b[2] - a[2] * b[1], ay = a[2] * b[0] - a[0] * b[2], az = a[0] * b[1] - a[1] * b[0];
+            const l2 = ax * ax + ay * ay + az * az;
+            const d = l2 > 0 ? (ax * vel[0] + ay * vel[1] + az * vel[2]) / l2 : 0;
+            vel[0] = ax * d; vel[1] = ay * d; vel[2] = az * d;
         } // Cerramos condicional de esquina
         // Abrimos condicional: si quedamos yendo para atrás, frenamos (evita temblores en rincones)
-        if (vel[0] * velInicial[0] + vel[1] * velInicial[1] + vel[2] * velInicial[2] <= 0) {
+        if (vel[0] * vi0 + vel[1] * vi1 + vel[2] * vi2 <= 0) {
             vel[0] = vel[1] = vel[2] = 0;
             break;
         } // Cerramos condicional de rebote hacia atrás
     } // Cerramos bucle de rebotes
-    return { trabado: false, chocoPiso };
+    _resDeslizar.trabado = false; _resDeslizar.chocoPiso = chocoPiso; _resDeslizar.choco = choco;
+    return _resDeslizar;
 } // Cerramos función deslizarBsp
 
 // Abrimos la función principal de movimiento (todo en unidades de GoldSrc)
@@ -326,10 +417,10 @@ function moverJugadorBsp(col, estado, dt, enEscalera = false) {
         agachado = true;
     } else if (!estado.agachado && agachado) {
         const delta = CASCOS_JUGADOR.parado.mitadAlto - CASCOS_JUGADOR.agachado.mitadAlto;
-        const candidato = [origen[0], origen[1], origen[2] + (estado.enSuelo ? delta : 0)];
+        _candBsp[0] = origen[0]; _candBsp[1] = origen[1]; _candBsp[2] = origen[2] + (estado.enSuelo ? delta : 0);
         // Abrimos condicional: solo nos paramos si entra la caja de parado
-        if (col.hayLugar(CASCOS_JUGADOR.parado.indice, candidato)) {
-            origen[2] = candidato[2];
+        if (col.hayLugar(CASCOS_JUGADOR.parado.indice, _candBsp)) {
+            origen[2] = _candBsp[2];
             agachado = false;
         } // Cerramos condicional de lugar para pararse
     } // Cerramos condicional de cambio de postura
@@ -346,35 +437,43 @@ function moverJugadorBsp(col, estado, dt, enEscalera = false) {
     // Abrimos condicional: caminando en el piso usamos la lógica de escalones; en el aire o escalera, deslizamiento simple
     if (!enEscalera && estado.enSuelo && vel[2] <= 0) {
         vel[2] = 0;
-        const inicio = origen.slice();
-        const velInicio = vel.slice();
+        const ix = origen[0], iy = origen[1], iz = origen[2];
+        const vix = vel[0], viy = vel[1], viz = vel[2];
 
         // Intento 1: movimiento directo
-        deslizarBsp(col, casco, origen, vel, dt);
-        const abajoO = origen.slice(), abajoV = vel.slice();
+        const res1 = deslizarBsp(col, casco, origen, vel, dt);
 
-        // Intento 2: subimos un escalón, nos movemos y volvemos a bajar
-        const o2 = inicio.slice(), v2 = velInicio.slice();
-        const arriba = col.trazar(casco, o2, [o2[0], o2[1], o2[2] + ALTURA_ESCALON]);
-        if (!arriba.todoSolido) { o2[0] = arriba.fin[0]; o2[1] = arriba.fin[1]; o2[2] = arriba.fin[2]; }
-        deslizarBsp(col, casco, o2, v2, dt);
-        const bajada = col.trazar(casco, o2, [o2[0], o2[1], o2[2] - ALTURA_ESCALON - (o2[2] - inicio[2])]);
-        let usarEscalon = false;
-        // Abrimos condicional: el escalón vale si aterrizamos sobre piso caminable y avanzamos más
-        if (!bajada.todoSolido && bajada.fraccion < 1 && bajada.normal[2] >= NORMAL_SUELO_MINIMA) {
-            const d1 = (abajoO[0] - inicio[0]) ** 2 + (abajoO[1] - inicio[1]) ** 2;
-            const d2 = (bajada.fin[0] - inicio[0]) ** 2 + (bajada.fin[1] - inicio[1]) ** 2;
-            usarEscalon = d2 > d1 + 0.01;
-        } // Cerramos condicional de escalón válido
-        // Abrimos condicional: aplicamos el resultado elegido
-        if (usarEscalon) {
-            subioEscalon = bajada.fin[2] - inicio[2];
-            origen[0] = bajada.fin[0]; origen[1] = bajada.fin[1]; origen[2] = bajada.fin[2];
-            vel[0] = v2[0]; vel[1] = v2[1]; vel[2] = 0;
-        } else {
-            origen[0] = abajoO[0]; origen[1] = abajoO[1]; origen[2] = abajoO[2];
-            vel[0] = abajoV[0]; vel[1] = abajoV[1]; vel[2] = abajoV[2];
-        } // Cerramos condicional de resultado
+        // Solo probamos subir escalón si el intento directo chocó contra algo (si pasó libre, el escalón nunca avanza más)
+        if (res1.choco) {
+            const aox = origen[0], aoy = origen[1], aoz = origen[2];
+            const avx = vel[0], avy = vel[1], avz = vel[2];
+
+            // Intento 2: subimos un escalón, nos movemos y volvemos a bajar
+            _o2Bsp[0] = ix; _o2Bsp[1] = iy; _o2Bsp[2] = iz;
+            _v2Bsp[0] = vix; _v2Bsp[1] = viy; _v2Bsp[2] = viz;
+            _finBsp[0] = ix; _finBsp[1] = iy; _finBsp[2] = iz + ALTURA_ESCALON;
+            const arriba = col.trazar(casco, _o2Bsp, _finBsp);
+            if (!arriba.todoSolido) { _o2Bsp[0] = arriba.fin[0]; _o2Bsp[1] = arriba.fin[1]; _o2Bsp[2] = arriba.fin[2]; }
+            deslizarBsp(col, casco, _o2Bsp, _v2Bsp, dt);
+            _finBsp[0] = _o2Bsp[0]; _finBsp[1] = _o2Bsp[1]; _finBsp[2] = _o2Bsp[2] - ALTURA_ESCALON - (_o2Bsp[2] - iz);
+            const bajada = col.trazar(casco, _o2Bsp, _finBsp);
+            let usarEscalon = false;
+            // Abrimos condicional: el escalón vale si aterrizamos sobre piso caminable y avanzamos más
+            if (!bajada.todoSolido && bajada.fraccion < 1 && bajada.normal[2] >= NORMAL_SUELO_MINIMA) {
+                const d1 = (aox - ix) * (aox - ix) + (aoy - iy) * (aoy - iy);
+                const d2 = (bajada.fin[0] - ix) * (bajada.fin[0] - ix) + (bajada.fin[1] - iy) * (bajada.fin[1] - iy);
+                usarEscalon = d2 > d1 + 0.01;
+            } // Cerramos condicional de escalón válido
+            // Abrimos condicional: aplicamos el resultado elegido
+            if (usarEscalon) {
+                subioEscalon = bajada.fin[2] - iz;
+                origen[0] = bajada.fin[0]; origen[1] = bajada.fin[1]; origen[2] = bajada.fin[2];
+                vel[0] = _v2Bsp[0]; vel[1] = _v2Bsp[1]; vel[2] = 0;
+            } else {
+                origen[0] = aox; origen[1] = aoy; origen[2] = aoz;
+                vel[0] = avx; vel[1] = avy; vel[2] = avz;
+            } // Cerramos condicional de resultado
+        } // Cerramos condicional de intento de escalón
     } else {
         deslizarBsp(col, casco, origen, vel, dt);
     } // Cerramos condicional de piso vs aire
@@ -385,7 +484,8 @@ function moverJugadorBsp(col, estado, dt, enEscalera = false) {
     // para que jugadores ralentizados/quemados no queden pegados al piso al empezar a subir)
     if (enEscalera ? vel[2] <= 0 : vel[2] <= 180) {
         const distancia = (!enEscalera && estado.enSuelo) ? ALTURA_ESCALON : 2;
-        const abajo = col.trazar(casco, origen, [origen[0], origen[1], origen[2] - distancia]);
+        _finBsp[0] = origen[0]; _finBsp[1] = origen[1]; _finBsp[2] = origen[2] - distancia;
+        const abajo = col.trazar(casco, origen, _finBsp);
         // Abrimos condicional: piso caminable debajo
         if (!abajo.todoSolido && abajo.fraccion < 1 && abajo.normal[2] >= NORMAL_SUELO_MINIMA) {
             enSuelo = true;
@@ -408,14 +508,19 @@ function destrabarBsp(col, casco, origen) {
     // Abrimos bucle de distancias crecientes (0.125 a 8 unidades)
     for (let distancia = 0.125; distancia <= 8; distancia *= 2) {
         // Abrimos bucle sobre las 26 direcciones alrededor (primero hacia arriba)
-        for (const dz of [1, 0, -1]) {
-            for (const dx of [0, 1, -1]) {
-                for (const dy of [0, 1, -1]) {
+        for (let iz = 0; iz < 3; iz++) {
+            const dz = _DIRS_DESTRABE_Z[iz];
+            for (let ix = 0; ix < 3; ix++) {
+                const dx = _DIRS_DESTRABE_XY[ix];
+                for (let iy = 0; iy < 3; iy++) {
+                    const dy = _DIRS_DESTRABE_XY[iy];
                     if (!dx && !dy && !dz) continue;
-                    const prueba = [origen[0] + dx * distancia, origen[1] + dy * distancia, origen[2] + dz * distancia];
+                    _pruebaDestrabe[0] = origen[0] + dx * distancia;
+                    _pruebaDestrabe[1] = origen[1] + dy * distancia;
+                    _pruebaDestrabe[2] = origen[2] + dz * distancia;
                     // Abrimos condicional: encontramos lugar libre
-                    if (col.hayLugar(casco, prueba)) {
-                        origen[0] = prueba[0]; origen[1] = prueba[1]; origen[2] = prueba[2];
+                    if (col.hayLugar(casco, _pruebaDestrabe)) {
+                        origen[0] = _pruebaDestrabe[0]; origen[1] = _pruebaDestrabe[1]; origen[2] = _pruebaDestrabe[2];
                         return true;
                     } // Cerramos condicional de lugar libre
                 }

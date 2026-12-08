@@ -19,14 +19,16 @@ export function crearNavegacionBots(datosMapa) {
   const escala = datosMapa.escala;
   const c = datosMapa.colision;
 
-  // --- Colisión (misma estructura que devuelve el lector BSP del cliente)
+  // --- Colisión (misma estructura que devuelve el lector BSP del cliente; decodificamos planos una sola vez)
   const clip = decodificar(c.clipnodes, Uint8Array);
+  const planos = decodificar(c.planos, Float32Array);
+  const tiposPlano = decodificar(c.tiposPlano, Int32Array);
   const col = crearColisionBsp({
     crudo: {
       buffer: clip.buffer,
       lumps: { clipnodes: { pos: 0, largo: clip.byteLength } },
-      planos: decodificar(c.planos, Float32Array),
-      tiposPlano: decodificar(c.tiposPlano, Int32Array),
+      planos,
+      tiposPlano,
       modelos: c.modelos
     },
     entidades: c.entidades,
@@ -35,7 +37,6 @@ export function crearNavegacionBots(datosMapa) {
   });
 
   // --- Árbol visual (hull 0) para saber si un punto ve a otro
-  const planos = decodificar(c.planos, Float32Array);
   const nodos0 = decodificar(c.nodos0, Int32Array);
   const hojas0 = decodificar(c.hojas0, Int8Array);
   const raiz0 = c.modelos[0].nodosCasco[0];
@@ -46,7 +47,7 @@ export function crearNavegacionBots(datosMapa) {
     "func_wall", "func_wall_toggle", "func_breakable", "func_door", "func_door_rotating", "func_pushable",
     "func_rotating", "func_train", "func_tracktrain", "func_plat", "func_button", "func_conveyor", "func_vehicle"
   ]);
-  const cajasVista = [];
+  const cajasVistaTemp = [];
   for (const ent of c.entidades || []) {
     if (!ENTIDADES_VISTA_SOLIDAS.has(ent.classname)) continue;
     if (ent.zhlt_noclip === "1" || ent.zhlt_invisible === "1") continue;
@@ -56,57 +57,55 @@ export function crearNavegacionBots(datosMapa) {
     // Descartamos entidades no sólidas (zhlt_noclip: cascos 1..3 en -1) para que no creen cajas invisibles
     if (modelo.nodosCasco && modelo.nodosCasco[1] === -1 && modelo.nodosCasco[2] === -1 && modelo.nodosCasco[3] === -1) continue;
     const origen = (ent.origin || "0 0 0").split(/\s+/).map(Number);
-    cajasVista.push({ min: modelo.min.map((v, k) => v + origen[k]), max: modelo.max.map((v, k) => v + origen[k]) });
+    cajasVistaTemp.push(
+      modelo.min[0] + origen[0], modelo.min[1] + origen[1], modelo.min[2] + origen[2],
+      modelo.max[0] + origen[0], modelo.max[1] + origen[1], modelo.max[2] + origen[2]
+    );
   }
+  // Cajas planas en Float32Array (6 floats por caja: minX, minY, minZ, maxX, maxY, maxZ) para rechazo AABB ultra rápido
+  const cajasFlat = new Float32Array(cajasVistaTemp);
+  const numCajasVista = cajasFlat.length / 6;
+
   // Techos levantados (AJUSTES_MAPAS): en esas zonas el hueco entre techo viejo y techo nuevo es aire en el juego
   const techosMapa = ((AJUSTES_MAPAS[datosMapa.mapa] || {}).techos) || [];
-  // Abrimos función auxiliar: verifica si una hoja sólida corresponde al hueco de un techo levantado.
-  // Devuelve null si es aire libre, o { fraccion, normal, empiezaSolido } si choca contra el techo nuevo arriba.
-  function revisarHojaTechoLevantado(x1, y1, z1, x2, y2, z2, f1, f2, normalEntrada) {
-    for (const a of techosMapa) {
-      const enXY = (x, y) => x >= a.caja[0] && x <= a.caja[2] && y >= a.caja[1] && y <= a.caja[3];
+  // Abrimos función auxiliar: verifica si una hoja sólida corresponde al hueco de un techo levantado (sin cierres ni alocaciones extra)
+  function revisarHojaTechoLevantado(x1, y1, z1, x2, y2, z2, f1, f2, tieneNormal, enx, eny, enz) {
+    for (let i = 0; i < techosMapa.length; i++) {
+      const a = techosMapa[i];
+      const cj = a.caja;
       const techoNuevo = a.techo + a.subir;
       // Si el tramo entra o transcurre en la caja del techo levantado y arranca por debajo del techo nuevo
-      if (!enXY(x1, y1) || z1 < a.techo - 1 || z1 >= techoNuevo - 0.1) continue;
+      if (x1 < cj[0] || x1 > cj[2] || y1 < cj[1] || y1 > cj[3] || z1 < a.techo - 1 || z1 >= techoNuevo - 0.1) continue;
       // Si el tramo permanece por debajo del techo nuevo (aunque salga lateralmente de la caja) → aire libre en el hueco
-      if (z2 < techoNuevo - 0.1) return { aire: true };
+      if (z2 < techoNuevo - 0.1) return true;
       // Si sube y cruza el techo nuevo dentro de la caja → choca contra el techo nuevo
       if (z2 >= techoNuevo - 0.1 && z2 > z1 + 1e-5) {
         const t = (techoNuevo - 0.1 - z1) / (z2 - z1);
         const ix = x1 + (x2 - x1) * t, iy = y1 + (y2 - y1) * t;
-        if (enXY(ix, iy)) {
-          return { aire: false, choque: { fraccion: f1 + (f2 - f1) * Math.max(0, Math.min(1, t)), normal: [0, 0, -1], empiezaSolido: false } };
+        if (ix >= cj[0] && ix <= cj[2] && iy >= cj[1] && iy <= cj[3]) {
+          return { fraccion: f1 + (f2 - f1) * Math.max(0, Math.min(1, t)), normal: [0, 0, -1], empiezaSolido: false };
         }
       }
     }
-    return { aire: false, choque: { fraccion: f1, normal: normalEntrada || [0, 0, 1], empiezaSolido: !normalEntrada } };
+    return { fraccion: f1, normal: tieneNormal ? [enx, eny, enz] : [0, 0, 1], empiezaSolido: !tieneNormal };
   } // Cerramos función revisarHojaTechoLevantado
-  // Abrimos función: ¿el segmento cruza la caja? (método de las franjas)
-  function cruzaCaja(a, b, caja) {
-    let t0 = 0, t1 = 1;
-    for (let k = 0; k < 3; k++) {
-      const d = b[k] - a[k];
-      if (Math.abs(d) < 1e-6) { if (a[k] < caja.min[k] || a[k] > caja.max[k]) return false; continue; }
-      let ta = (caja.min[k] - a[k]) / d, tb = (caja.max[k] - a[k]) / d;
-      if (ta > tb) [ta, tb] = [tb, ta];
-      t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
-      if (t0 > t1) return false;
-    }
-    return true;
-  } // Cerramos función cruzaCaja
 
-  // Abrimos función: ¿el segmento p1→p2 cruza algo sólido en el árbol visual? (recorrido exacto, como el motor:
-  // no se "cuela" por paredes finitas como pasaba al tomar muestras)
+  // Abrimos función: ¿el segmento p1→p2 cruza algo sólido en el árbol visual? (fast path de planos axiales, 0 alocaciones)
   function segmentoLibre(n, x1, y1, z1, x2, y2, z2) {
-    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(z1) ||
-        !Number.isFinite(x2) || !Number.isFinite(y2) || !Number.isFinite(z2)) return false;
     // Abrimos bucle (iteramos mientras el segmento quede de un solo lado; recursión solo al cortar un plano)
     while (n >= 0) {
       const p = nodos0[n * 3];
-      const nx = planos[p * 4], ny = planos[p * 4 + 1], nz = planos[p * 4 + 2], d = planos[p * 4 + 3];
-      const t1 = nx * x1 + ny * y1 + nz * z1 - d;
-      const t2 = nx * x2 + ny * y2 + nz * z2 - d;
-      if (!Number.isFinite(t1) || !Number.isFinite(t2)) return false;
+      const tp = tiposPlano[p];
+      const d = planos[p * 4 + 3];
+      let t1, t2;
+      if (tp === 0) { t1 = x1 - d; t2 = x2 - d; }
+      else if (tp === 1) { t1 = y1 - d; t2 = y2 - d; }
+      else if (tp === 2) { t1 = z1 - d; t2 = z2 - d; }
+      else {
+        const nx = planos[p * 4], ny = planos[p * 4 + 1], nz = planos[p * 4 + 2];
+        t1 = nx * x1 + ny * y1 + nz * z1 - d;
+        t2 = nx * x2 + ny * y2 + nz * z2 - d;
+      }
       if (t1 >= 0 && t2 >= 0) { n = nodos0[n * 3 + 1]; continue; }
       if (t1 < 0 && t2 < 0) { n = nodos0[n * 3 + 2]; continue; }
       const f = t1 / (t1 - t2);
@@ -120,30 +119,29 @@ export function crearNavegacionBots(datosMapa) {
     if (contenido === -6) return false;
     if (contenido === -2) {
       if (techosMapa.length) {
-        const rev = revisarHojaTechoLevantado(x1, y1, z1, x2, y2, z2, 0, 1, null);
-        if (rev.aire) return true;
+        const rev = revisarHojaTechoLevantado(x1, y1, z1, x2, y2, z2, 0, 1, false, 0, 0, 1);
+        if (rev === true) return true;
       }
       return false;
     }
     return true;
   } // Cerramos función segmentoLibre
 
-  // Abrimos función: primer choque de un PUNTO que va de p1 a p2 por el árbol visual (casco 0, el de las balas y
-  // las granadas). Devuelve { fraccion, normal } del primer sólido, o null si el camino está libre.
-  // "normalEntrada" es la cara por la que entró a la hoja actual (la del último plano que cruzó)
-  function primerChoque(n, x1, y1, z1, x2, y2, z2, f1, f2, normalEntrada) {
-    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(z1) ||
-        !Number.isFinite(x2) || !Number.isFinite(y2) || !Number.isFinite(z2)) {
-      return { fraccion: f1, normal: normalEntrada || [0, 0, 1], empiezaSolido: !normalEntrada };
-    }
-    // Abrimos bucle (igual que segmentoLibre, pero llevando la fracción recorrida)
+  // Abrimos función: primer choque de un PUNTO de p1 a p2 en el árbol visual (casco 0).
+  // Lleva la normal como escalares (sin alocar arrays en cada plano cruzado; solo aloca al tocar sólido)
+  function primerChoque(n, x1, y1, z1, x2, y2, z2, f1, f2, tieneNormal, enx, eny, enz) {
     while (n >= 0) {
       const p = nodos0[n * 3];
-      const nx = planos[p * 4], ny = planos[p * 4 + 1], nz = planos[p * 4 + 2], d = planos[p * 4 + 3];
-      const t1 = nx * x1 + ny * y1 + nz * z1 - d;
-      const t2 = nx * x2 + ny * y2 + nz * z2 - d;
-      if (!Number.isFinite(t1) || !Number.isFinite(t2)) {
-        return { fraccion: f1, normal: normalEntrada || [0, 0, 1], empiezaSolido: !normalEntrada };
+      const tp = tiposPlano[p];
+      const d = planos[p * 4 + 3];
+      let t1, t2;
+      if (tp === 0) { t1 = x1 - d; t2 = x2 - d; }
+      else if (tp === 1) { t1 = y1 - d; t2 = y2 - d; }
+      else if (tp === 2) { t1 = z1 - d; t2 = z2 - d; }
+      else {
+        const nx0 = planos[p * 4], ny0 = planos[p * 4 + 1], nz0 = planos[p * 4 + 2];
+        t1 = nx0 * x1 + ny0 * y1 + nz0 * z1 - d;
+        t2 = nx0 * x2 + ny0 * y2 + nz0 * z2 - d;
       }
       if (t1 >= 0 && t2 >= 0) { n = nodos0[n * 3 + 1]; continue; }
       if (t1 < 0 && t2 < 0) { n = nodos0[n * 3 + 2]; continue; }
@@ -152,70 +150,143 @@ export function crearNavegacionBots(datosMapa) {
       const fm = f1 + (f2 - f1) * f;
       const cerca = t1 >= 0 ? nodos0[n * 3 + 1] : nodos0[n * 3 + 2];
       const lejos = t1 >= 0 ? nodos0[n * 3 + 2] : nodos0[n * 3 + 1];
-      const choque = primerChoque(cerca, x1, y1, z1, mx, my, mz, f1, fm, normalEntrada);
+      const choque = primerChoque(cerca, x1, y1, z1, mx, my, mz, f1, fm, tieneNormal, enx, eny, enz);
       if (choque) return choque;
-      // Pasamos al otro lado del plano: si ahí hay sólido, esta cara es la del choque
-      normalEntrada = t1 >= 0 ? [nx, ny, nz] : [-nx, -ny, -nz];
+      const s = t1 >= 0 ? 1 : -1;
+      enx = planos[p * 4] * s; eny = planos[p * 4 + 1] * s; enz = planos[p * 4 + 2] * s;
+      tieneNormal = true;
       n = lejos; x1 = mx; y1 = my; z1 = mz; f1 = fm;
     } // Cerramos bucle
     const contenido = hojas0[-(n + 1)];
-    // Abrimos condicional: hoja sólida (o cielo) → choque al entrar a ella (respetando techos levantados)
-    if (contenido === -6) return { fraccion: f1, normal: normalEntrada || [0, 0, 1], empiezaSolido: !normalEntrada };
+    if (contenido === -6) return { fraccion: f1, normal: tieneNormal ? [enx, eny, enz] : [0, 0, 1], empiezaSolido: !tieneNormal };
     if (contenido === -2) {
       if (techosMapa.length) {
-        const rev = revisarHojaTechoLevantado(x1, y1, z1, x2, y2, z2, f1, f2, normalEntrada);
-        if (rev.aire) return null;
-        return rev.choque;
+        const rev = revisarHojaTechoLevantado(x1, y1, z1, x2, y2, z2, f1, f2, tieneNormal, enx, eny, enz);
+        if (rev === true) return null;
+        return rev;
       }
-      return { fraccion: f1, normal: normalEntrada || [0, 0, 1], empiezaSolido: !normalEntrada };
-    } // Cerramos condicional de hoja sólida
+      return { fraccion: f1, normal: tieneNormal ? [enx, eny, enz] : [0, 0, 1], empiezaSolido: !tieneNormal };
+    }
     return null;
   } // Cerramos función primerChoque
-
-  // Abrimos función: fracción de entrada de un segmento a una caja y la cara por la que entra (null si no la cruza)
-  function entradaCaja(a, b, caja) {
-    let t0 = 0, t1 = 1, eje = -1, signo = 0;
-    // Abrimos bucle por los tres ejes (método de las franjas)
-    for (let k = 0; k < 3; k++) {
-      const d = b[k] - a[k];
-      if (Math.abs(d) < 1e-6) { if (a[k] < caja.min[k] || a[k] > caja.max[k]) return null; continue; }
-      let ta = (caja.min[k] - a[k]) / d, tb = (caja.max[k] - a[k]) / d;
-      let s = -1;
-      if (ta > tb) { [ta, tb] = [tb, ta]; s = 1; }
-      if (ta > t0) { t0 = ta; eje = k; signo = s; }
-      t1 = Math.min(t1, tb);
-      if (t0 > t1) return null;
-    } // Cerramos bucle de ejes
-    if (eje < 0) return { fraccion: 0, normal: [0, 0, 1], empiezaSolido: true };
-    const normal = [0, 0, 0];
-    normal[eje] = signo;
-    return { fraccion: t0, normal, empiezaSolido: false };
-  } // Cerramos función entradaCaja
 
   // Abrimos función pública: traza un punto de "a" a "b" (granadas). Mismo formato que col.trazar:
   // { fraccion, fin, normal, todoSolido }
   function trazarPunto(a, b) {
-    let mejor = primerChoque(raiz0, a[0], a[1], a[2], b[0], b[1], b[2], 0, 1, null);
-    // Abrimos bucle: las paredes que son entidades (func_wall) también frenan
-    for (const caja of cajasVista) {
-      const c = entradaCaja(a, b, caja);
-      if (c && (!mejor || c.fraccion < mejor.fraccion)) mejor = c;
-    } // Cerramos bucle de cajas
-    if (!mejor) return { fraccion: 1, fin: [b[0], b[1], b[2]], normal: [0, 0, 0], todoSolido: false };
-    const f = Math.max(0, mejor.fraccion);
-    // Abrimos el contenedor objeto resultado del trazado
+    const ax = a[0], ay = a[1], az = a[2], bx = b[0], by = b[1], bz = b[2];
+    if (!Number.isFinite(ax) || !Number.isFinite(ay) || !Number.isFinite(az) ||
+        !Number.isFinite(bx) || !Number.isFinite(by) || !Number.isFinite(bz)) {
+      return { fraccion: 0, fin: [0, 0, 0], normal: [0, 0, 1], todoSolido: true };
+    }
+    let mejor = primerChoque(raiz0, ax, ay, az, bx, by, bz, 0, 1, false, 0, 0, 1);
+    let mejorF = mejor ? mejor.fraccion : 2;
+    let cajaEje = -1, cajaSigno = 0, cajaSolida = false;
+    // Abrimos bucle: las paredes que son entidades (func_wall) también frenan (con rechazo AABB del segmento)
+    if (numCajasVista > 0) {
+      const rMinX = ax < bx ? ax : bx, rMaxX = ax > bx ? ax : bx;
+      const rMinY = ay < by ? ay : by, rMaxY = ay > by ? ay : by;
+      const rMinZ = az < bz ? az : bz, rMaxZ = az > bz ? az : bz;
+      const dx = bx - ax, dy = by - ay, dz = bz - az;
+      const adx = Math.abs(dx) >= 1e-6, ady = Math.abs(dy) >= 1e-6, adz = Math.abs(dz) >= 1e-6;
+      const invDx = adx ? 1 / dx : 0, invDy = ady ? 1 / dy : 0, invDz = adz ? 1 / dz : 0;
+      for (let i = 0, o = 0; i < numCajasVista; i++, o += 6) {
+        const mnX = cajasFlat[o], mnY = cajasFlat[o + 1], mnZ = cajasFlat[o + 2];
+        const mxX = cajasFlat[o + 3], mxY = cajasFlat[o + 4], mxZ = cajasFlat[o + 5];
+        if (rMaxX < mnX || rMinX > mxX || rMaxY < mnY || rMinY > mxY || rMaxZ < mnZ || rMinZ > mxZ) continue;
+        let t0 = 0, t1 = 1, eje = -1, signo = 0;
+        if (adx) {
+          let ta = (mnX - ax) * invDx, tb = (mxX - ax) * invDx, s = -1;
+          if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; s = 1; }
+          if (ta > t0) { t0 = ta; eje = 0; signo = s; }
+          if (tb < t1) t1 = tb;
+          if (t0 > t1) continue;
+        } else if (ax < mnX || ax > mxX) continue;
+        if (ady) {
+          let ta = (mnY - ay) * invDy, tb = (mxY - ay) * invDy, s = -1;
+          if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; s = 1; }
+          if (ta > t0) { t0 = ta; eje = 1; signo = s; }
+          if (tb < t1) t1 = tb;
+          if (t0 > t1) continue;
+        } else if (ay < mnY || ay > mxY) continue;
+        if (adz) {
+          let ta = (mnZ - az) * invDz, tb = (mxZ - az) * invDz, s = -1;
+          if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; s = 1; }
+          if (ta > t0) { t0 = ta; eje = 2; signo = s; }
+          if (tb < t1) t1 = tb;
+          if (t0 > t1) continue;
+        } else if (az < mnZ || az > mxZ) continue;
+        const fracCaja = eje < 0 ? 0 : t0;
+        if (fracCaja < mejorF) {
+          mejorF = fracCaja;
+          cajaEje = eje;
+          cajaSigno = signo;
+          cajaSolida = eje < 0;
+          mejor = null;
+        }
+      }
+    }
+    if (mejorF > 1) return { fraccion: 1, fin: [bx, by, bz], normal: [0, 0, 0], todoSolido: false };
+    const f = mejorF < 0 ? 0 : mejorF;
+    let normal;
+    let todoSolido;
+    if (mejor) {
+      normal = mejor.normal;
+      todoSolido = Boolean(mejor.empiezaSolido);
+    } else if (cajaSolida) {
+      normal = [0, 0, 1];
+      todoSolido = true;
+    } else {
+      normal = [0, 0, 0];
+      normal[cajaEje] = cajaSigno;
+      todoSolido = false;
+    }
     return {
       fraccion: f,
-      fin: [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f],
-      normal: mejor.normal,
-      todoSolido: Boolean(mejor.empiezaSolido)
-    }; // Cerramos el contenedor objeto resultado
+      fin: [ax + (bx - ax) * f, ay + (by - ay) * f, az + (bz - az) * f],
+      normal,
+      todoSolido
+    };
   } // Cerramos función trazarPunto
 
   // Abrimos función: línea de visión entre dos puntos (árbol del mapa + paredes que son entidades)
   function seVen(a, b) {
-    for (const caja of cajasVista) if (cruzaCaja(a, b, caja)) return false;
-    return segmentoLibre(raiz0, a[0], a[1], a[2], b[0], b[1], b[2]);
+    const ax = a[0], ay = a[1], az = a[2], bx = b[0], by = b[1], bz = b[2];
+    if (!Number.isFinite(ax) || !Number.isFinite(ay) || !Number.isFinite(az) ||
+        !Number.isFinite(bx) || !Number.isFinite(by) || !Number.isFinite(bz)) return false;
+    if (numCajasVista > 0) {
+      const rMinX = ax < bx ? ax : bx, rMaxX = ax > bx ? ax : bx;
+      const rMinY = ay < by ? ay : by, rMaxY = ay > by ? ay : by;
+      const rMinZ = az < bz ? az : bz, rMaxZ = az > bz ? az : bz;
+      const dx = bx - ax, dy = by - ay, dz = bz - az;
+      const adx = Math.abs(dx) >= 1e-6, ady = Math.abs(dy) >= 1e-6, adz = Math.abs(dz) >= 1e-6;
+      const invDx = adx ? 1 / dx : 0, invDy = ady ? 1 / dy : 0, invDz = adz ? 1 / dz : 0;
+      for (let i = 0, o = 0; i < numCajasVista; i++, o += 6) {
+        const mnX = cajasFlat[o], mnY = cajasFlat[o + 1], mnZ = cajasFlat[o + 2];
+        const mxX = cajasFlat[o + 3], mxY = cajasFlat[o + 4], mxZ = cajasFlat[o + 5];
+        if (rMaxX < mnX || rMinX > mxX || rMaxY < mnY || rMinY > mxY || rMaxZ < mnZ || rMinZ > mxZ) continue;
+        let t0 = 0, t1 = 1;
+        if (adx) {
+          let ta = (mnX - ax) * invDx, tb = (mxX - ax) * invDx;
+          if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
+          if (ta > t0) t0 = ta; if (tb < t1) t1 = tb;
+          if (t0 > t1) continue;
+        } else if (ax < mnX || ax > mxX) continue;
+        if (ady) {
+          let ta = (mnY - ay) * invDy, tb = (mxY - ay) * invDy;
+          if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
+          if (ta > t0) t0 = ta; if (tb < t1) t1 = tb;
+          if (t0 > t1) continue;
+        } else if (ay < mnY || ay > mxY) continue;
+        if (adz) {
+          let ta = (mnZ - az) * invDz, tb = (mxZ - az) * invDz;
+          if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
+          if (ta > t0) t0 = ta; if (tb < t1) t1 = tb;
+          if (t0 > t1) continue;
+        } else if (az < mnZ || az > mxZ) continue;
+        return false;
+      }
+    }
+    return segmentoLibre(raiz0, ax, ay, az, bx, by, bz);
   } // Cerramos función seVen
 
   // --- Red de caminos
@@ -252,40 +323,63 @@ export function crearNavegacionBots(datosMapa) {
   // Bunkers: { ancla, nodos[], altura, entradas, cupo } ordenados del mejor al peor escondite
   const bunkers = nv.bunkers || [];
 
-  // Grilla para encontrar rápido el punto más cercano
+  // Grilla espacial 2D plana (sin claves string ni Map.get) para encontrar rápido puntos cercanos
   const CELDA = 64;
-  const grilla = new Map();
-  const claveCelda = (x, y) => `${Math.floor(x / CELDA)},${Math.floor(y / CELDA)}`;
-  // Abrimos bucle de armado de la grilla
+  let minCx = Infinity, minCy = Infinity, maxCx = -Infinity, maxCy = -Infinity;
   for (let i = 0; i < cantidad; i++) {
-    const k = claveCelda(pos[i * 3], pos[i * 3 + 1]);
-    if (!grilla.has(k)) grilla.set(k, []);
-    grilla.get(k).push(i);
+    const cx = Math.floor(pos[i * 3] / CELDA), cy = Math.floor(pos[i * 3 + 1] / CELDA);
+    if (cx < minCx) minCx = cx;
+    if (cy < minCy) minCy = cy;
+    if (cx > maxCx) maxCx = cx;
+    if (cy > maxCy) maxCy = cy;
+  }
+  const gridW = cantidad ? (maxCx - minCx + 1) : 1;
+  const gridH = cantidad ? (maxCy - minCy + 1) : 1;
+  const grillaCeldas = new Array(gridW * gridH);
+  // Abrimos bucle de armado de la grilla plana
+  for (let i = 0; i < cantidad; i++) {
+    const idx = (Math.floor(pos[i * 3 + 1] / CELDA) - minCy) * gridW + (Math.floor(pos[i * 3] / CELDA) - minCx);
+    let celda = grillaCeldas[idx];
+    if (!celda) { celda = []; grillaCeldas[idx] = celda; }
+    celda.push(i);
   } // Cerramos bucle de armado de la grilla
 
   // Abrimos función: punto de la red más cercano a una posición (x, y, altura de los PIES, en unidades)
   function nodoCercano(x, y, z) {
     let mejor = -1, mejorD = Infinity;
-    // Abrimos bucle por radios crecientes de celdas (sigue expandiendo si el mejor candidato está más lejos por diferencia en Z)
-    for (let r = 0; r <= 6; r += 2) {
-      const cx = Math.floor(x / CELDA), cy = Math.floor(y / CELDA);
-      for (let i = cx - r - 1; i <= cx + r + 1; i++) {
-        for (let j = cy - r - 1; j <= cy + r + 1; j++) {
-          const lista = grilla.get(`${i},${j}`);
+    const cx = Math.floor(x / CELDA), cy = Math.floor(y / CELDA);
+    let prevR = -1;
+    // Abrimos bucle por anillos crecientes de celdas (sin re-escanear celdas internas ya revisadas)
+    for (let r = 1; r <= 7; r += 2) {
+      const i0 = Math.max(minCx, cx - r), i1 = Math.min(maxCx, cx + r);
+      const j0 = Math.max(minCy, cy - r), j1 = Math.min(maxCy, cy + r);
+      for (let j = j0; j <= j1; j++) {
+        const fila = (j - minCy) * gridW;
+        const jInterno = prevR >= 0 && j >= cy - prevR && j <= cy + prevR;
+        for (let i = i0; i <= i1; i++) {
+          if (jInterno && i >= cx - prevR && i <= cx + prevR) continue;
+          const lista = grillaCeldas[fila + (i - minCx)];
           if (!lista) continue;
-          // Abrimos bucle de candidatos de la celda
-          for (const n of lista) {
-            const d = Math.hypot(pos[n * 3] - x, pos[n * 3 + 1] - y) + Math.abs(pos[n * 3 + 2] - z) * 2.5;
+          for (let k = 0; k < lista.length; k++) {
+            const n = lista[k];
+            const dzPen = Math.abs(pos[n * 3 + 2] - z) * 2.5;
+            if (dzPen >= mejorD) continue;
+            const dx = pos[n * 3] - x, dy = pos[n * 3 + 1] - y;
+            const d = Math.sqrt(dx * dx + dy * dy) + dzPen;
             if (d < mejorD) { mejorD = d; mejor = n; }
-          } // Cerramos bucle de candidatos
+          }
         }
       }
-      if (mejor >= 0 && mejorD <= (r + 1) * CELDA) break;
+      prevR = r;
+      if (mejor >= 0 && mejorD <= r * CELDA) break;
     } // Cerramos bucle de radios
     // Abrimos condicional: si está muy lejos de todo, recorremos la red entera
     if (mejor < 0) {
       for (let n = 0; n < cantidad; n++) {
-        const d = Math.hypot(pos[n * 3] - x, pos[n * 3 + 1] - y) + Math.abs(pos[n * 3 + 2] - z) * 2.5;
+        const dzPen = Math.abs(pos[n * 3 + 2] - z) * 2.5;
+        if (dzPen >= mejorD) continue;
+        const dx = pos[n * 3] - x, dy = pos[n * 3 + 1] - y;
+        const d = Math.sqrt(dx * dx + dy * dy) + dzPen;
         if (d < mejorD) { mejorD = d; mejor = n; }
       }
     } // Cerramos condicional de búsqueda completa
@@ -296,20 +390,29 @@ export function crearNavegacionBots(datosMapa) {
   // Abrimos función: puntos de la red a menos de "radio" (horizontal) y "alto" (vertical) de una posición de pies
   function nodosCerca(x, y, z, radio, alto = 60) {
     const lista = [];
+    const radioSq = radio * radio;
     const r = Math.ceil(radio / CELDA);
     const cx = Math.floor(x / CELDA), cy = Math.floor(y / CELDA);
-    for (let i = cx - r; i <= cx + r; i++) {
-      for (let j = cy - r; j <= cy + r; j++) {
-        for (const n of grilla.get(`${i},${j}`) || []) {
+    const i0 = Math.max(minCx, cx - r), i1 = Math.min(maxCx, cx + r);
+    const j0 = Math.max(minCy, cy - r), j1 = Math.min(maxCy, cy + r);
+    for (let j = j0; j <= j1; j++) {
+      const fila = (j - minCy) * gridW;
+      for (let i = i0; i <= i1; i++) {
+        const celda = grillaCeldas[fila + (i - minCx)];
+        if (!celda) continue;
+        for (let k = 0; k < celda.length; k++) {
+          const n = celda[k];
           const dz = Math.abs(pos[n * 3 + 2] - z);
           if (dz > alto) continue;
-          const d = Math.hypot(pos[n * 3] - x, pos[n * 3 + 1] - y);
-          if (d <= radio) lista.push([n, d + dz * 2.5]);
+          const dx = pos[n * 3] - x, dy = pos[n * 3 + 1] - y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 <= radioSq) lista.push([n, Math.sqrt(d2) + dz * 2.5]);
         }
       }
     }
     lista.sort((p, q) => p[1] - q[1]);
-    return lista.map((e) => e[0]);
+    for (let i = 0; i < lista.length; i++) lista[i] = lista[i][0];
+    return lista;
   } // Cerramos función nodosCerca
 
   const punto = (n) => [pos[n * 3], pos[n * 3 + 1], pos[n * 3 + 2]];
@@ -391,20 +494,18 @@ export function crearNavegacionBots(datosMapa) {
   } // Cerramos la clase Monticulo
   const monticuloCompartido = new Monticulo();
 
-  // Abrimos función: costo de recorrer el tramo k (de n a v), igual para A* y para los campos de distancia
-  function costoTramo(n, v, k) {
-    const largo = Math.hypot(pos[v * 3] - pos[n * 3], pos[v * 3 + 1] - pos[n * 3 + 1], pos[v * 3 + 2] - pos[n * 3 + 2]);
-    // Saltar cuesta más que caminar (se arriesga a caer y hay que esperar turno): solo saltan si ahorran bastante
-    return esSalto(tipos[k]) ? largo * 1.4 + 70 + carreraDe(tipos[k]) * 0.5 : largo * (tipos[k] === 2 ? 1.3 : 1);
-  } // Cerramos función costoTramo
-
-  // Abrimos función: ¿este tramo está prohibido ahora? (saltos que fallaron varias veces; vencen solos)
-  function tramoProhibido(opciones, n, v) {
-    const mapa = opciones.tramosProhibidos;
-    if (!mapa) return false;
-    const vence = mapa.get(n * 65536 + v);
-    return vence !== undefined && vence > (opciones.ahora || 0);
-  } // Cerramos función tramoProhibido
+  // Costo estático precalculado por tramo (evita ~640.000 Math.hypot/s en A* y Dijkstra)
+  const costosTramo = new Float32Array(destinos.length);
+  for (let n = 0; n < cantidad; n++) {
+    const nx = pos[n * 3], ny = pos[n * 3 + 1], nz = pos[n * 3 + 2];
+    for (let k = offsets[n]; k < offsets[n + 1]; k++) {
+      const v = destinos[k];
+      const dx = pos[v * 3] - nx, dy = pos[v * 3 + 1] - ny, dz = pos[v * 3 + 2] - nz;
+      const largo = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      const t = tipos[k];
+      costosTramo[k] = esSalto(t) ? largo * 1.4 + 70 + carreraDe(t) * 0.5 : largo * (t === 2 ? 1.3 : 1);
+    }
+  }
 
   // Abrimos función: prepara una búsqueda A* (todavía no recorre nada)
   // opciones.semilla + opciones.ruido: cada bot "prefiere" caminos un poco distintos (no van en fila india)
@@ -424,10 +525,8 @@ export function crearNavegacionBots(datosMapa) {
     if (desde === hasta) { b.terminada = true; b.camino = [hasta]; return 0; }
     // Cerramos condicional de casos triviales
     const hx = pos[hasta * 3], hy = pos[hasta * 3 + 1], hz = pos[hasta * 3 + 2];
-    // Heurística "ponderada": empuja la búsqueda hacia el destino (recorre muchos menos puntos a cambio de
-    // caminos apenas más largos; con el ruido personal de cada bot no se nota)
+    // Heurística "ponderada": empuja la búsqueda hacia el destino (Math.sqrt es 3-5x más rápido que Math.hypot en V8)
     const peso = opciones.pesoHeuristica || 1;
-    const h = (n) => peso * Math.hypot(pos[n * 3] - hx, pos[n * 3 + 1] - hy, pos[n * 3 + 2] - hz);
     // Abrimos condicional: si es nueva (o si otra búsqueda le pisó los arreglos compartidos) arranca de cero
     if (b.gen !== generacion || b.gen === 0) {
       generacion++;
@@ -436,11 +535,18 @@ export function crearNavegacionBots(datosMapa) {
       gCompartido[desde] = 0;
       previoCompartido[desde] = -1;
       genVisto[desde] = b.gen;
-      monticuloCompartido.empujar(desde, h(desde));
+      const dx0 = pos[desde * 3] - hx, dy0 = pos[desde * 3 + 1] - hy, dz0 = pos[desde * 3 + 2] - hz;
+      const h0 = peso * Math.sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0);
+      monticuloCompartido.empujar(desde, h0);
       b.masCerca = desde;
-      b.masCercaH = h(desde);
+      b.masCercaH = h0;
     } // Cerramos condicional de inicio
-    const semilla = opciones.semilla || 0, ruido = opciones.ruido || 0, evitar = opciones.evitar || null, prohibir = opciones.prohibir || null;
+    const semilla = opciones.semilla || 0;
+    const ruido = opciones.ruido || 0;
+    const evitar = opciones.evitar && opciones.evitar.size ? opciones.evitar : null;
+    const prohibir = opciones.prohibir && opciones.prohibir.size ? opciones.prohibir : null;
+    const tramosProhibidos = opciones.tramosProhibidos && opciones.tramosProhibidos.size ? opciones.tramosProhibidos : null;
+    const ahoraOp = opciones.ahora || 0;
     const gen = b.gen;
     let usados = 0;
     let llego = false;
@@ -451,25 +557,32 @@ export function crearNavegacionBots(datosMapa) {
       if (n === hasta) { llego = true; break; }
       genCerrado[n] = gen;
       usados++;
-      const hn = h(n);
+      const dnx = pos[n * 3] - hx, dny = pos[n * 3 + 1] - hy, dnz = pos[n * 3 + 2] - hz;
+      const hn = peso * Math.sqrt(dnx * dnx + dny * dny + dnz * dnz);
       if (hn < b.masCercaH) { b.masCercaH = hn; b.masCerca = n; }
+      const baseN = n * 65536;
+      const gn = gCompartido[n];
       // Abrimos bucle de vecinos
-      for (let k = offsets[n]; k < offsets[n + 1]; k++) {
+      for (let k = offsets[n], finK = offsets[n + 1]; k < finK; k++) {
         const v = destinos[k];
         if (genCerrado[v] === gen) continue;
-        let costo = costoTramo(n, v, k);
+        let costo = costosTramo[k];
         // Un salto que falló varias veces se penaliza fuerte en vez de cortarse del todo (así nunca pierden el único acceso)
-        if (tramoProhibido(opciones, n, v)) costo += 2500;
+        if (tramosProhibidos) {
+          const vence = tramosProhibidos.get(baseN + v);
+          if (vence !== undefined && vence > ahoraOp) costo += 2500;
+        }
         if (ruido) costo += costo * ruido * ((Math.imul(v + 1, 2654435761) ^ semilla) >>> 0) / 4294967296;
         if (evitar && evitar.has(v)) costo += 70;
         if (prohibir && prohibir.has(v)) costo += 600;
-        const ng = gCompartido[n] + costo;
+        const ng = gn + costo;
         // Abrimos condicional: camino más corto hasta v (o primera vez que lo tocamos en esta búsqueda)
         if (genVisto[v] !== gen || ng < gCompartido[v]) {
           genVisto[v] = gen;
           gCompartido[v] = ng;
           previoCompartido[v] = n;
-          monticuloCompartido.empujar(v, ng + h(v));
+          const dvx = pos[v * 3] - hx, dvy = pos[v * 3 + 1] - hy, dvz = pos[v * 3 + 2] - hz;
+          monticuloCompartido.empujar(v, ng + peso * Math.sqrt(dvx * dvx + dvy * dvy + dvz * dvz));
         } // Cerramos condicional de mejora
       } // Cerramos bucle de vecinos
     } // Cerramos bucle principal del A*
@@ -503,8 +616,8 @@ export function crearNavegacionBots(datosMapa) {
   // Para eso hace falta la red al revés (quién llega a cada punto), que se arma una sola vez acá.
   const entradasOffsets = new Uint32Array(cantidad + 1);
   const entradasOrigen = new Uint16Array(destinos.length);
-  const entradasTramo = new Uint32Array(destinos.length);
-  // Abrimos bloque: armado de la red invertida (formato compacto por punto de llegada)
+  const entradasCosto = new Float32Array(destinos.length);
+  // Abrimos bloque: armado de la red invertida con costo directo (sin doble indirección en Dijkstra)
   {
     const cuenta = new Uint32Array(cantidad);
     for (let k = 0; k < destinos.length; k++) cuenta[destinos[k]]++;
@@ -516,7 +629,7 @@ export function crearNavegacionBots(datosMapa) {
         const v = destinos[k];
         const i = entradasOffsets[v] + lleno[v]++;
         entradasOrigen[i] = n;
-        entradasTramo[i] = k;
+        entradasCosto[i] = costosTramo[k];
       }
     } // Cerramos bucle de la red invertida
   } // Cerramos bloque de armado
@@ -553,6 +666,8 @@ export function crearNavegacionBots(datosMapa) {
   function avanzarCampo(campo, maximo) {
     if (campo.terminada) return 0;
     const { dist, siguiente, cerrado, monticulo, opciones } = campo;
+    const tramosProhibidos = opciones && opciones.tramosProhibidos && opciones.tramosProhibidos.size ? opciones.tramosProhibidos : null;
+    const ahoraOp = (opciones && opciones.ahora) || 0;
     let usados = 0;
     // Abrimos bucle de Dijkstra sobre la red invertida
     while (monticulo.largo && usados < maximo) {
@@ -560,13 +675,17 @@ export function crearNavegacionBots(datosMapa) {
       if (cerrado[v]) continue;
       cerrado[v] = 1;
       usados++;
+      const dv = dist[v];
       // Abrimos bucle: todos los puntos desde los que se llega a v
-      for (let i = entradasOffsets[v]; i < entradasOffsets[v + 1]; i++) {
+      for (let i = entradasOffsets[v], finI = entradasOffsets[v + 1]; i < finI; i++) {
         const n = entradasOrigen[i];
         if (cerrado[n]) continue;
-        let paso = costoTramo(n, v, entradasTramo[i]);
-        if (tramoProhibido(opciones, n, v)) paso += 2500;
-        const nd = dist[v] + paso;
+        let paso = entradasCosto[i];
+        if (tramosProhibidos) {
+          const vence = tramosProhibidos.get(n * 65536 + v);
+          if (vence !== undefined && vence > ahoraOp) paso += 2500;
+        }
+        const nd = dv + paso;
         if (nd < dist[n]) { dist[n] = nd; siguiente[n] = v; monticulo.empujar(n, nd); }
       } // Cerramos bucle de entradas
     } // Cerramos bucle de Dijkstra
@@ -603,8 +722,9 @@ export function crearNavegacionBots(datosMapa) {
   } // Cerramos función tipoTramo
 
   // Abrimos funciones de conversión entre el mundo del juego y las unidades del mapa
+  const invEscala = 1 / escala;
   const aMundo = (o) => ({ x: o[0] * escala, y: o[2] * escala, z: -o[1] * escala });
-  const desdeMundo = (x, y, z) => [x / escala, -z / escala, y / escala];
+  const desdeMundo = (x, y, z) => [x * invEscala, -z * invEscala, y * invEscala];
 
   let pisoPrincipal = Infinity;
   for (let n = 0; n < cantidad; n++) pisoPrincipal = Math.min(pisoPrincipal, pos[n * 3 + 2]);

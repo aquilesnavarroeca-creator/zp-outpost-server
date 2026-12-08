@@ -24,6 +24,9 @@ import { REGISTRO_MODOS, obtenerModuloModo, elegirModoParaRonda } from "./modes/
 import { GestorBotsZP } from "./bots/cerebro-bots.js";
 import { GestorGranadas } from "./granadas.js";
 
+const DOS_PI = Math.PI * 2;
+const clamp16 = (v) => (v < -32768 ? -32768 : (v > 32767 ? 32767 : v));
+
 // Abrimos la clase DurableObject ZombieRoom que gestiona una sala completa de Zombie Plague
 export class ZombieRoom extends DurableObject {
   // Abrimos el constructor de la sala
@@ -31,10 +34,17 @@ export class ZombieRoom extends DurableObject {
     super(ctx, env);
     // Mapa de conexiones activas: WebSocket -> objeto player (incluye bots)
     this.players = new Map();
+    // Índice O(1) por ID numérico: id -> player (sincronizado con this.players)
+    this.playersById = new Map();
     // Conjunto de sockets humanos reales (evita iterar bots falsos en cada broadcast)
     this.socketsReales = new Set();
     // Cola de disparos visuales (weapon_fire) agrupados por tick de 50 ms
     this.colaDisparos = [];
+    // Buffers reutilizables para snapshots binarios 20 Hz (cero alocaciones por tick)
+    this._listaMovimientos = [];
+    this._snapBuf = new ArrayBuffer(7 + CONFIG_SALA.maxPlayers * 13);
+    this._snapView = new DataView(this._snapBuf);
+    this._snapU8 = new Uint8Array(this._snapBuf);
     this.nextId = 1;
     this.roundState = "WAITING";
     this.roundMode = CONFIG_MODOS.infection.id;
@@ -50,7 +60,7 @@ export class ZombieRoom extends DurableObject {
 
   // Abrimos el método auxiliar que envía un paquete JSON a un socket individual sin propagar excepciones si se cerró
   enviarASocket(socket, data) {
-    if (!socket || typeof socket.send !== "function") return false;
+    if (!socket || socket.esBot || typeof socket.send !== "function") return false;
     try {
       socket.send(JSON.stringify(data));
       return true;
@@ -63,6 +73,7 @@ export class ZombieRoom extends DurableObject {
   limpiarConexionJugador(socket, player, emitirLeave = true) {
     if (!this.players.has(socket)) return;
     this.players.delete(socket);
+    this.playersById.delete(player.id);
     this.socketsReales.delete(socket);
 
     if (emitirLeave) {
@@ -105,16 +116,9 @@ export class ZombieRoom extends DurableObject {
     return ROLES.HUMAN;
   } // Cerramos el método rolInicialSegunRonda
 
-  // Abrimos el método auxiliar que busca un jugador conectado por su ID numérico
+  // Abrimos el método auxiliar que busca un jugador conectado por su ID numérico en O(1)
   buscarJugadorPorId(idBuscado) {
-    // Abrimos bucle sobre todos los jugadores conectados en la sala
-    for (const p of this.players.values()) {
-      // Abrimos condicional: si coincide el ID, devolvemos el jugador
-      if (p.id === idBuscado) {
-        return p;
-      } // Cerramos condicional de coincidencia de ID
-    } // Cerramos bucle de búsqueda de jugadores
-    return null;
+    return this.playersById.get(idBuscado) || null;
   } // Cerramos el método buscarJugadorPorId
 
   // Abrimos el método auxiliar que arma el snapshot público de un jugador
@@ -240,24 +244,21 @@ export class ZombieRoom extends DurableObject {
       xpNecesaria = player.level * CONFIG_SALA.xpPerLevelBase;
     } // Cerramos bucle while de subida de nivel
 
-    // Abrimos el contenedor objeto paqueteStats para actualizar el HUD del jugador
-    const paqueteStats = {
-      type: "stats_update",
-      level: player.level,
-      xp: player.xp,
-      xpNext: xpNecesaria,
-      ammoPacks: player.ammoPacks,
-      apGanados,
-      motivo,
-      levelUp: subioDeNivel
-    }; // Cerramos el contenedor objeto paqueteStats
-
-    // Abrimos bloque try para enviar stats sin romper la sala si el socket se cerró
-    try {
-      socket.send(JSON.stringify(paqueteStats));
-    } catch (e) {
-      // Ignoramos sockets cerrados en medio del envío
-    } // Cerramos bloque try/catch de envío de stats
+    // Enviamos stats solo a jugadores reales (evita alocar y serializar JSON para sockets falsos de bots)
+    if (socket && !socket.esBot) {
+      // Abrimos el contenedor objeto paqueteStats para actualizar el HUD del jugador
+      const paqueteStats = {
+        type: "stats_update",
+        level: player.level,
+        xp: player.xp,
+        xpNext: xpNecesaria,
+        ammoPacks: player.ammoPacks,
+        apGanados,
+        motivo,
+        levelUp: subioDeNivel
+      }; // Cerramos el contenedor objeto paqueteStats
+      this.enviarASocket(socket, paqueteStats);
+    }
 
     // Abrimos condicional: si subió de nivel, avisamos al resto de la sala
     if (subioDeNivel) {
@@ -291,20 +292,17 @@ export class ZombieRoom extends DurableObject {
     player.comboHits = 0;
     player.comboEndTime = 0;
 
-    // Abrimos el contenedor objeto paqueteFinCombo
-    const paqueteFinCombo = {
-      type: "combo_end",
-      damage: danioFinal,
-      hits: golpesFinal,
-      apGanados
-    }; // Cerramos el contenedor objeto paqueteFinCombo
-
-    // Abrimos bloque try para notificar el cierre del combo al atacante
-    try {
-      socket.send(JSON.stringify(paqueteFinCombo));
-    } catch (e) {
-      // Ignoramos errores de envío en sockets cerrados
-    } // Cerramos bloque try/catch de envío de combo_end
+    // Notificamos cierre de combo solo a jugadores reales (sin JSON.stringify para bots)
+    if (socket && !socket.esBot) {
+      // Abrimos el contenedor objeto paqueteFinCombo
+      const paqueteFinCombo = {
+        type: "combo_end",
+        damage: danioFinal,
+        hits: golpesFinal,
+        apGanados
+      }; // Cerramos el contenedor objeto paqueteFinCombo
+      this.enviarASocket(socket, paqueteFinCombo);
+    }
 
     // Abrimos condicional: entregamos los Ammo Packs si alcanzó al menos 1 AP
     if (apGanados > 0) {
@@ -476,10 +474,12 @@ export class ZombieRoom extends DurableObject {
       return;
     } // Cerramos condicional de sala vacía
 
+    const ahoraMs = Date.now();
+    const ahoraSeg = ahoraMs / 1000;
     // Los bots piensan y se mueven al mismo ritmo que los snapshots (20 veces por segundo)
-    this.bots.actualizar(0.05);
+    this.bots.actualizar(0.05, ahoraSeg);
     // Granadas en vuelo y zombies prendidos fuego
-    this.granadas.actualizar(0.05);
+    this.granadas.actualizar(0.05, ahoraSeg);
 
     // Si hubo disparos visuales en este tick, los mandamos agrupados en 1 solo paquete
     if (this.colaDisparos.length > 0) {
@@ -488,12 +488,13 @@ export class ZombieRoom extends DurableObject {
       this.broadcast(paqueteDisparos);
     } // Cerramos condicional de lote de disparos
 
-    // Abrimos el contenedor array listaMovimientos para acumular solo a quienes cambiaron en este tick
-    const listaMovimientos = []; // Cerramos el contenedor array listaMovimientos
+    // Reutilizamos el array de movimientos del tick (sin crear arrays ni iteradores de entradas)
+    const listaMovimientos = this._listaMovimientos;
+    listaMovimientos.length = 0;
     let socketUnicoMovido = null;
 
-    // Abrimos bucle sobre las entradas [socket, jugador] de la sala
-    for (const [socket, jugador] of this.players.entries()) {
+    // Abrimos bucle sobre los jugadores de la sala
+    for (const jugador of this.players.values()) {
       // Abrimos condicional: descartamos a quienes no tienen movimiento pendiente
       if (!jugador.dirtyMove) {
         continue;
@@ -510,30 +511,32 @@ export class ZombieRoom extends DurableObject {
       listaMovimientos.push(jugador);
 
       // Guardamos el socket por si fue el único jugador que se movió en este tick (evita eco innecesario)
-      socketUnicoMovido = socket;
+      socketUnicoMovido = jugador._socket || null;
     } // Cerramos bucle de recolección de movimientos
 
     // Abrimos condicional: si nadie se movió o hay solo 1 jugador en la sala, no emitimos nada
-    if (listaMovimientos.length === 0 || this.players.size < 2) {
+    const cantidad = listaMovimientos.length;
+    if (cantidad === 0 || this.players.size < 2) {
       return;
     } // Cerramos condicional de snapshot vacío o sala individual
 
-    // Empaquetamos el snapshot en binario (opcode 1 + uint32 timestamp + uint16 count + 13 bytes/jugador)
-    // Ahorra ~88% de ancho de banda y evita JSON.parse en el cliente 20 veces por segundo
-    const cantidad = listaMovimientos.length;
-    const buffer = new ArrayBuffer(7 + cantidad * 13);
-    const view = new DataView(buffer);
+    // Empaquetamos el snapshot en binario reutilizando el buffer prealocado (opcode 1 + uint32 ts + uint16 count + 13B/jugador)
+    const bytes = 7 + cantidad * 13;
+    if (bytes > this._snapBuf.byteLength) {
+      this._snapBuf = new ArrayBuffer(bytes);
+      this._snapView = new DataView(this._snapBuf);
+      this._snapU8 = new Uint8Array(this._snapBuf);
+    }
+    const view = this._snapView;
     view.setUint8(0, 1);
-    view.setUint32(1, Date.now() >>> 0, true);
+    view.setUint32(1, ahoraMs >>> 0, true);
     view.setUint16(5, cantidad, true);
-    const clamp16 = (v) => (v < -32768 ? -32768 : (v > 32767 ? 32767 : v));
-    const dosPi = Math.PI * 2;
     for (let i = 0; i < cantidad; i++) {
       const j = listaMovimientos[i];
       const off = 7 + i * 13;
       const yawCrudo = Number(j.yaw);
       const yawNorm = Number.isFinite(yawCrudo)
-        ? (((yawCrudo + Math.PI) % dosPi + dosPi) % dosPi - Math.PI)
+        ? (((yawCrudo + Math.PI) % DOS_PI + DOS_PI) % DOS_PI - Math.PI)
         : 0;
       const pitchCrudo = Number(j.pitch);
       const pitchNorm = Number.isFinite(pitchCrudo) ? pitchCrudo : 0;
@@ -548,7 +551,7 @@ export class ZombieRoom extends DurableObject {
 
     // Si solo se movió 1 jugador lo excluimos del broadcast; si se movieron 2 o más enviamos 1 paquete a cada uno
     const excluirSocket = cantidad === 1 ? socketUnicoMovido : null;
-    this.broadcastBinario(buffer, excluirSocket);
+    this.broadcastBinario(this._snapU8.subarray(0, bytes), excluirSocket);
   } // Cerramos el método emitirSnapshotMovimientos
 
   // Abrimos el método que detiene el temporizador de snapshots
@@ -960,16 +963,17 @@ export class ZombieRoom extends DurableObject {
       atacante.comboHits++;
       atacante.comboEndTime = Date.now() + CONFIG_SALA.comboWindowMs;
 
-      // Abrimos el contenedor objeto paqueteCombo enviado solo al atacante (incluye bonus +2 AP al superar 1000 DMG)
-      const apBase = Math.floor(atacante.comboDamage / CONFIG_SALA.damagePerAp);
-      const paqueteCombo = {
-        type: "combo_update",
-        damage: atacante.comboDamage,
-        hits: atacante.comboHits,
-        apEstimados: apBase + (atacante.comboDamage >= 1000 ? 2 : 0)
-      }; // Cerramos el contenedor objeto paqueteCombo
-
-      this.enviarASocket(socket, paqueteCombo);
+      // Enviamos paqueteCombo solo a atacantes humanos reales (los bots igual acumulan daño y cobran AP al cerrar combo)
+      if (!socket.esBot) {
+        const apBase = Math.floor(atacante.comboDamage / CONFIG_SALA.damagePerAp);
+        const paqueteCombo = {
+          type: "combo_update",
+          damage: atacante.comboDamage,
+          hits: atacante.comboHits,
+          apEstimados: apBase + (atacante.comboDamage >= 1000 ? 2 : 0)
+        }; // Cerramos el contenedor objeto paqueteCombo
+        this.enviarASocket(socket, paqueteCombo);
+      }
     } // Cerramos condicional de combo
 
     // Abrimos condicional: si la vida del objetivo llegó a 0, procesamos la eliminación y posible respawn
@@ -1164,8 +1168,10 @@ export class ZombieRoom extends DurableObject {
     } // Cerramos condicional de bots
 
     const player = this.crearJugadorBase(rolInicial);
+    Object.defineProperty(player, "_socket", { value: server, enumerable: false, writable: true });
 
     this.players.set(server, player);
+    this.playersById.set(player.id, player);
     this.socketsReales.add(server);
     this.iniciarRelojSala();
 
