@@ -63,6 +63,7 @@ export const AJUSTES_BOTS = {
   hieloLlegadaSeg: 1.1,    // o si el zombie llega a su alcance de garra en menos de esto
   // --- Clases de zombie que eligen al subir de nivel (probabilidad según la clase del bot)
   probEnfermera: { novato: 0.35, experimentado: 0.5, experto: 0.65 }, // a nivel 3 algunos eligen la Enfermera
+  probFat: { novato: 0.35, experimentado: 0.5, experto: 0.65 },       // a nivel 5 algunos eligen al Zombie Gordo (Fatout)
   cubrirseRegenSeg: [3, 5],   // la que regenera se queda más tiempo a cubierto (se cura mientras espera)
   // --- Tanda 3: tácticas de zombies (solo experimentados y expertos; el Nemesis tiene las suyas)
   cubiertaRadio: 320,         // hasta dónde buscan un lugar fuera de la vista de los humanos
@@ -1187,20 +1188,35 @@ export class GestorBotsZP {
     this.estadisticas.rutas.caminosDeCampo++;
   } // Cerramos método entregarDesdeCampo
 
-  // Abrimos método: al llegar a nivel 3, el bot decide una vez si juega con la Enfermera (como lo haría una persona
-  // desde el menú: se aplica al revivir o en la próxima ronda si está jugando como zombie)
+  // Abrimos método: al llegar a nivel 3 el bot decide una vez si juega con la Enfermera, y al llegar a nivel 5
+  // decide una vez si cambia al Zombie Gordo (igual que una persona desde el menú: se aplica al revivir o próxima ronda)
   revisarClaseZombie(socketFalso, cerebro) {
     const p = cerebro.player;
-    if (cerebro.claseZombieDecidida) return;
-    const enfermera = CLASES_ZOMBIES_SERVIDOR.zombie_enfermera;
-    if (!enfermera || (p.level || 1) < enfermera.minLevel) return;
-    cerebro.claseZombieDecidida = true;
-    // Abrimos condicional: la elige según su clase de bot
-    if (Math.random() < (AJUSTES_BOTS.probEnfermera[cerebro.perfil.clase] || 0.5)) {
-      this.sala.elegirClaseZombieJugador(p, enfermera, socketFalso);
-      console.log(`[BOT] ${p.name} eligió la Enfermera (nivel ${p.level})`);
-      this.evento("eligio_enfermera");
-    } // Cerramos condicional de elección
+    const nivel = p.level || 1;
+    // Decisión de nivel 3: Enfermera
+    if (!cerebro.claseZombieDecidida) {
+      const enfermera = CLASES_ZOMBIES_SERVIDOR.zombie_enfermera;
+      if (enfermera && nivel >= enfermera.minLevel) {
+        cerebro.claseZombieDecidida = true;
+        if (Math.random() < (AJUSTES_BOTS.probEnfermera[cerebro.perfil.clase] || 0.5)) {
+          this.sala.elegirClaseZombieJugador(p, enfermera, socketFalso);
+          console.log(`[BOT] ${p.name} eligió la Enfermera (nivel ${nivel})`);
+          this.evento("eligio_enfermera");
+        }
+      }
+    }
+    // Decisión de nivel 5: Zombie Gordo (Fatout)
+    if (!cerebro.claseFatDecidida) {
+      const fat = CLASES_ZOMBIES_SERVIDOR.zombie_fat;
+      if (fat && nivel >= fat.minLevel) {
+        cerebro.claseFatDecidida = true;
+        if (Math.random() < (AJUSTES_BOTS.probFat[cerebro.perfil.clase] || 0.5)) {
+          this.sala.elegirClaseZombieJugador(p, fat, socketFalso);
+          console.log(`[BOT] ${p.name} eligió al Zombie Gordo (nivel ${nivel})`);
+          this.evento("eligio_fat");
+        }
+      }
+    }
   } // Cerramos método revisarClaseZombie
 
   // Abrimos método: granada de fuego de un humano bot. Devuelve true mientras está en pleno tiro (no dispara)

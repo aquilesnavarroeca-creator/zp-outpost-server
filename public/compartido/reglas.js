@@ -334,7 +334,21 @@ export const CLASES_ZOMBIES = {
     knockbackMult: 1.0,
     regenPct: 0.015, // regenera el 1,5% de su vida inicial por segundo
     minLevel: 3
-  } // Cerramos el contenedor objeto zombie_enfermera
+  }, // Cerramos el contenedor objeto zombie_enfermera
+
+  // Abrimos el contenedor objeto del Zombie Gordo (Fatout, nivel 5): tanque pesado con mucha vida y menos empuje
+  zombie_fat: {
+    id: "zombie_fat",
+    nombre: "Zombie Gordo",
+    modelId: "zombie_fatout",
+    firstZombieHp: 3200,
+    infectedHp: 1650,
+    clawRange: 3.5,
+    speedMult: 0.92,
+    gravityMult: 1.0,
+    knockbackMult: 0.65,
+    minLevel: 5
+  } // Cerramos el contenedor objeto zombie_fat
 }; // Cerramos el contenedor objeto CLASES_ZOMBIES
 
 // === FIN: Clases de Humanos y Zombies ===
