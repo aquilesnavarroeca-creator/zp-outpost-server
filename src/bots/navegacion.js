@@ -23,18 +23,20 @@ export function crearNavegacionBots(datosMapa) {
   const clip = decodificar(c.clipnodes, Uint8Array);
   const planos = decodificar(c.planos, Float32Array);
   const tiposPlano = decodificar(c.tiposPlano, Int32Array);
+  // Abrimos contenedor objeto (argumento de crearColisionBsp)
   const col = crearColisionBsp({
+    // Abrimos contenedor objeto crudo
     crudo: {
       buffer: clip.buffer,
       lumps: { clipnodes: { pos: 0, largo: clip.byteLength } },
       planos,
       tiposPlano,
       modelos: c.modelos
-    },
+    }, // Cerramos contenedor objeto crudo
     entidades: c.entidades,
     // Techos de túneles levantados (los mismos que aplica el cliente al dibujar el mapa)
     ajustesTechos: ((AJUSTES_MAPAS[datosMapa.mapa] || {}).techos) || []
-  });
+  }); // Cerramos contenedor objeto (argumento de crearColisionBsp)
 
   // --- Árbol visual (hull 0) para saber si un punto ve a otro
   const nodos0 = decodificar(c.nodos0, Int32Array);
@@ -43,11 +45,13 @@ export function crearNavegacionBots(datosMapa) {
 
 
   // Cajas de entidades sólidas (func_wall, func_door, func_train, etc.): también tapan la vista y frenan granadas
+  // Abrimos contenedor array (argumento de Set)
   const ENTIDADES_VISTA_SOLIDAS = new Set([
     "func_wall", "func_wall_toggle", "func_breakable", "func_door", "func_door_rotating", "func_pushable",
     "func_rotating", "func_train", "func_tracktrain", "func_plat", "func_button", "func_conveyor", "func_vehicle"
-  ]);
+  ]); // Cerramos contenedor array (argumento de Set)
   const cajasVistaTemp = [];
+  // Abrimos bucle: for (const ent of c.entidades || [])
   for (const ent of c.entidades || []) {
     if (!ENTIDADES_VISTA_SOLIDAS.has(ent.classname)) continue;
     if (ent.zhlt_noclip === "1" || ent.zhlt_invisible === "1") continue;
@@ -61,7 +65,7 @@ export function crearNavegacionBots(datosMapa) {
       modelo.min[0] + origen[0], modelo.min[1] + origen[1], modelo.min[2] + origen[2],
       modelo.max[0] + origen[0], modelo.max[1] + origen[1], modelo.max[2] + origen[2]
     );
-  }
+  } // Cerramos bucle (for (const ent of c.entidades || []))
   // Cajas planas en Float32Array (6 floats por caja: minX, minY, minZ, maxX, maxY, maxZ) para rechazo AABB ultra rápido
   const cajasFlat = new Float32Array(cajasVistaTemp);
   const numCajasVista = cajasFlat.length / 6;
@@ -70,6 +74,7 @@ export function crearNavegacionBots(datosMapa) {
   const techosMapa = ((AJUSTES_MAPAS[datosMapa.mapa] || {}).techos) || [];
   // Abrimos función auxiliar: verifica si una hoja sólida corresponde al hueco de un techo levantado (sin cierres ni alocaciones extra)
   function revisarHojaTechoLevantado(x1, y1, z1, x2, y2, z2, f1, f2, tieneNormal, enx, eny, enz) {
+    // Abrimos bucle: for (let i = 0; i < techosMapa.length; i++)
     for (let i = 0; i < techosMapa.length; i++) {
       const a = techosMapa[i];
       const cj = a.caja;
@@ -79,14 +84,16 @@ export function crearNavegacionBots(datosMapa) {
       // Si el tramo permanece por debajo del techo nuevo (aunque salga lateralmente de la caja) → aire libre en el hueco
       if (z2 < techoNuevo - 0.1) return true;
       // Si sube y cruza el techo nuevo dentro de la caja → choca contra el techo nuevo
+      // Abrimos condicional: si z2 >= techoNuevo - 0.1 && z2 > z1 + 1e-5
       if (z2 >= techoNuevo - 0.1 && z2 > z1 + 1e-5) {
         const t = (techoNuevo - 0.1 - z1) / (z2 - z1);
         const ix = x1 + (x2 - x1) * t, iy = y1 + (y2 - y1) * t;
+        // Abrimos condicional: si ix >= cj[0] && ix <= cj[2] && iy >= cj[1] && iy <= cj[3]
         if (ix >= cj[0] && ix <= cj[2] && iy >= cj[1] && iy <= cj[3]) {
           return { fraccion: f1 + (f2 - f1) * Math.max(0, Math.min(1, t)), normal: [0, 0, -1], empiezaSolido: false };
-        }
-      }
-    }
+        } // Cerramos condicional (ix >= cj[0] && ix <= cj[2] && iy >= cj[…)
+      } // Cerramos condicional (z2 >= techoNuevo - 0.1 && z2 > z1 + 1e-5)
+    } // Cerramos bucle (for (let i = 0; i < techosMapa.length; i++))
     return { fraccion: f1, normal: tieneNormal ? [enx, eny, enz] : [0, 0, 1], empiezaSolido: !tieneNormal };
   } // Cerramos función revisarHojaTechoLevantado
 
@@ -98,6 +105,7 @@ export function crearNavegacionBots(datosMapa) {
       const tp = tiposPlano[p];
       const d = planos[p * 4 + 3];
       let t1, t2;
+      // Abrimos condicional: si tp === 0
       if (tp === 0) { t1 = x1 - d; t2 = x2 - d; }
       else if (tp === 1) { t1 = y1 - d; t2 = y2 - d; }
       else if (tp === 2) { t1 = z1 - d; t2 = z2 - d; }
@@ -105,7 +113,7 @@ export function crearNavegacionBots(datosMapa) {
         const nx = planos[p * 4], ny = planos[p * 4 + 1], nz = planos[p * 4 + 2];
         t1 = nx * x1 + ny * y1 + nz * z1 - d;
         t2 = nx * x2 + ny * y2 + nz * z2 - d;
-      }
+      } // Cerramos condicional (tp === 0)
       if (t1 >= 0 && t2 >= 0) { n = nodos0[n * 3 + 1]; continue; }
       if (t1 < 0 && t2 < 0) { n = nodos0[n * 3 + 2]; continue; }
       const f = t1 / (t1 - t2);
@@ -117,24 +125,28 @@ export function crearNavegacionBots(datosMapa) {
     } // Cerramos bucle
     const contenido = hojas0[-(n + 1)];
     if (contenido === -6) return false;
+    // Abrimos condicional: si contenido === -2
     if (contenido === -2) {
+      // Abrimos condicional: si techosMapa.length
       if (techosMapa.length) {
         const rev = revisarHojaTechoLevantado(x1, y1, z1, x2, y2, z2, 0, 1, false, 0, 0, 1);
         if (rev === true) return true;
-      }
+      } // Cerramos condicional (techosMapa.length)
       return false;
-    }
+    } // Cerramos condicional (contenido === -2)
     return true;
   } // Cerramos función segmentoLibre
 
   // Abrimos función: primer choque de un PUNTO de p1 a p2 en el árbol visual (casco 0).
   // Lleva la normal como escalares (sin alocar arrays en cada plano cruzado; solo aloca al tocar sólido)
   function primerChoque(n, x1, y1, z1, x2, y2, z2, f1, f2, tieneNormal, enx, eny, enz) {
+    // Abrimos bucle: while (n >= 0)
     while (n >= 0) {
       const p = nodos0[n * 3];
       const tp = tiposPlano[p];
       const d = planos[p * 4 + 3];
       let t1, t2;
+      // Abrimos condicional: si tp === 0
       if (tp === 0) { t1 = x1 - d; t2 = x2 - d; }
       else if (tp === 1) { t1 = y1 - d; t2 = y2 - d; }
       else if (tp === 2) { t1 = z1 - d; t2 = z2 - d; }
@@ -142,7 +154,7 @@ export function crearNavegacionBots(datosMapa) {
         const nx0 = planos[p * 4], ny0 = planos[p * 4 + 1], nz0 = planos[p * 4 + 2];
         t1 = nx0 * x1 + ny0 * y1 + nz0 * z1 - d;
         t2 = nx0 * x2 + ny0 * y2 + nz0 * z2 - d;
-      }
+      } // Cerramos condicional (tp === 0)
       if (t1 >= 0 && t2 >= 0) { n = nodos0[n * 3 + 1]; continue; }
       if (t1 < 0 && t2 < 0) { n = nodos0[n * 3 + 2]; continue; }
       const f = t1 / (t1 - t2);
@@ -159,14 +171,16 @@ export function crearNavegacionBots(datosMapa) {
     } // Cerramos bucle
     const contenido = hojas0[-(n + 1)];
     if (contenido === -6) return { fraccion: f1, normal: tieneNormal ? [enx, eny, enz] : [0, 0, 1], empiezaSolido: !tieneNormal };
+    // Abrimos condicional: si contenido === -2
     if (contenido === -2) {
+      // Abrimos condicional: si techosMapa.length
       if (techosMapa.length) {
         const rev = revisarHojaTechoLevantado(x1, y1, z1, x2, y2, z2, f1, f2, tieneNormal, enx, eny, enz);
         if (rev === true) return null;
         return rev;
-      }
+      } // Cerramos condicional (techosMapa.length)
       return { fraccion: f1, normal: tieneNormal ? [enx, eny, enz] : [0, 0, 1], empiezaSolido: !tieneNormal };
-    }
+    } // Cerramos condicional (contenido === -2)
     return null;
   } // Cerramos función primerChoque
 
@@ -174,10 +188,11 @@ export function crearNavegacionBots(datosMapa) {
   // { fraccion, fin, normal, todoSolido }
   function trazarPunto(a, b) {
     const ax = a[0], ay = a[1], az = a[2], bx = b[0], by = b[1], bz = b[2];
+    // Abrimos condicional: si !Number.isFinite(ax) || !Number.isFinite(ay) || !Number.isF…
     if (!Number.isFinite(ax) || !Number.isFinite(ay) || !Number.isFinite(az) ||
         !Number.isFinite(bx) || !Number.isFinite(by) || !Number.isFinite(bz)) {
       return { fraccion: 0, fin: [0, 0, 0], normal: [0, 0, 1], todoSolido: true };
-    }
+    } // Cerramos condicional (!Number.isFinite(ax) || !Number.isFinit…)
     let mejor = primerChoque(raiz0, ax, ay, az, bx, by, bz, 0, 1, false, 0, 0, 1);
     let mejorF = mejor ? mejor.fraccion : 2;
     let cajaEje = -1, cajaSigno = 0, cajaSolida = false;
@@ -189,11 +204,13 @@ export function crearNavegacionBots(datosMapa) {
       const dx = bx - ax, dy = by - ay, dz = bz - az;
       const adx = Math.abs(dx) >= 1e-6, ady = Math.abs(dy) >= 1e-6, adz = Math.abs(dz) >= 1e-6;
       const invDx = adx ? 1 / dx : 0, invDy = ady ? 1 / dy : 0, invDz = adz ? 1 / dz : 0;
+      // Abrimos bucle: for (let i = 0, o = 0; i < numCajasVista; i++, o += 6)
       for (let i = 0, o = 0; i < numCajasVista; i++, o += 6) {
         const mnX = cajasFlat[o], mnY = cajasFlat[o + 1], mnZ = cajasFlat[o + 2];
         const mxX = cajasFlat[o + 3], mxY = cajasFlat[o + 4], mxZ = cajasFlat[o + 5];
         if (rMaxX < mnX || rMinX > mxX || rMaxY < mnY || rMinY > mxY || rMaxZ < mnZ || rMinZ > mxZ) continue;
         let t0 = 0, t1 = 1, eje = -1, signo = 0;
+        // Abrimos condicional: si adx
         if (adx) {
           let ta = (mnX - ax) * invDx, tb = (mxX - ax) * invDx, s = -1;
           if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; s = 1; }
@@ -201,6 +218,7 @@ export function crearNavegacionBots(datosMapa) {
           if (tb < t1) t1 = tb;
           if (t0 > t1) continue;
         } else if (ax < mnX || ax > mxX) continue;
+        // Abrimos condicional: si ady
         if (ady) {
           let ta = (mnY - ay) * invDy, tb = (mxY - ay) * invDy, s = -1;
           if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; s = 1; }
@@ -208,6 +226,7 @@ export function crearNavegacionBots(datosMapa) {
           if (tb < t1) t1 = tb;
           if (t0 > t1) continue;
         } else if (ay < mnY || ay > mxY) continue;
+        // Abrimos condicional: si adz
         if (adz) {
           let ta = (mnZ - az) * invDz, tb = (mxZ - az) * invDz, s = -1;
           if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; s = 1; }
@@ -216,19 +235,21 @@ export function crearNavegacionBots(datosMapa) {
           if (t0 > t1) continue;
         } else if (az < mnZ || az > mxZ) continue;
         const fracCaja = eje < 0 ? 0 : t0;
+        // Abrimos condicional: si fracCaja < mejorF
         if (fracCaja < mejorF) {
           mejorF = fracCaja;
           cajaEje = eje;
           cajaSigno = signo;
           cajaSolida = eje < 0;
           mejor = null;
-        }
-      }
-    }
+        } // Cerramos condicional (fracCaja < mejorF)
+      } // Cerramos bucle (for (let i = 0, o = 0; i < numCajasVista; i+…)
+    } // Cerramos condicional (numCajasVista > 0)
     if (mejorF > 1) return { fraccion: 1, fin: [bx, by, bz], normal: [0, 0, 0], todoSolido: false };
     const f = mejorF < 0 ? 0 : mejorF;
     let normal;
     let todoSolido;
+    // Abrimos condicional: si mejor
     if (mejor) {
       normal = mejor.normal;
       todoSolido = Boolean(mejor.empiezaSolido);
@@ -239,20 +260,23 @@ export function crearNavegacionBots(datosMapa) {
       normal = [0, 0, 0];
       normal[cajaEje] = cajaSigno;
       todoSolido = false;
-    }
+    } // Cerramos condicional (mejor)
+    // Abrimos contenedor objeto
     return {
       fraccion: f,
       fin: [ax + (bx - ax) * f, ay + (by - ay) * f, az + (bz - az) * f],
       normal,
       todoSolido
-    };
+    }; // Cerramos contenedor objeto
   } // Cerramos función trazarPunto
 
   // Abrimos función: línea de visión entre dos puntos (árbol del mapa + paredes que son entidades)
   function seVen(a, b) {
     const ax = a[0], ay = a[1], az = a[2], bx = b[0], by = b[1], bz = b[2];
+    // Abrimos condicional: si !Number.isFinite(ax) || !Number.isFinite(ay) || !Number.isF…
     if (!Number.isFinite(ax) || !Number.isFinite(ay) || !Number.isFinite(az) ||
         !Number.isFinite(bx) || !Number.isFinite(by) || !Number.isFinite(bz)) return false;
+    // Abrimos condicional: si numCajasVista > 0
     if (numCajasVista > 0) {
       const rMinX = ax < bx ? ax : bx, rMaxX = ax > bx ? ax : bx;
       const rMinY = ay < by ? ay : by, rMaxY = ay > by ? ay : by;
@@ -260,23 +284,27 @@ export function crearNavegacionBots(datosMapa) {
       const dx = bx - ax, dy = by - ay, dz = bz - az;
       const adx = Math.abs(dx) >= 1e-6, ady = Math.abs(dy) >= 1e-6, adz = Math.abs(dz) >= 1e-6;
       const invDx = adx ? 1 / dx : 0, invDy = ady ? 1 / dy : 0, invDz = adz ? 1 / dz : 0;
+      // Abrimos bucle: for (let i = 0, o = 0; i < numCajasVista; i++, o += 6)
       for (let i = 0, o = 0; i < numCajasVista; i++, o += 6) {
         const mnX = cajasFlat[o], mnY = cajasFlat[o + 1], mnZ = cajasFlat[o + 2];
         const mxX = cajasFlat[o + 3], mxY = cajasFlat[o + 4], mxZ = cajasFlat[o + 5];
         if (rMaxX < mnX || rMinX > mxX || rMaxY < mnY || rMinY > mxY || rMaxZ < mnZ || rMinZ > mxZ) continue;
         let t0 = 0, t1 = 1;
+        // Abrimos condicional: si adx
         if (adx) {
           let ta = (mnX - ax) * invDx, tb = (mxX - ax) * invDx;
           if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
           if (ta > t0) t0 = ta; if (tb < t1) t1 = tb;
           if (t0 > t1) continue;
         } else if (ax < mnX || ax > mxX) continue;
+        // Abrimos condicional: si ady
         if (ady) {
           let ta = (mnY - ay) * invDy, tb = (mxY - ay) * invDy;
           if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
           if (ta > t0) t0 = ta; if (tb < t1) t1 = tb;
           if (t0 > t1) continue;
         } else if (ay < mnY || ay > mxY) continue;
+        // Abrimos condicional: si adz
         if (adz) {
           let ta = (mnZ - az) * invDz, tb = (mxZ - az) * invDz;
           if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
@@ -284,8 +312,8 @@ export function crearNavegacionBots(datosMapa) {
           if (t0 > t1) continue;
         } else if (az < mnZ || az > mxZ) continue;
         return false;
-      }
-    }
+      } // Cerramos bucle (for (let i = 0, o = 0; i < numCajasVista; i+…)
+    } // Cerramos condicional (numCajasVista > 0)
     return segmentoLibre(raiz0, ax, ay, az, bx, by, bz);
   } // Cerramos función seVen
 
@@ -315,9 +343,10 @@ export function crearNavegacionBots(datosMapa) {
     } // Cerramos bucle de lugares
     // Abrimos bucle sobre los tramos: "agachado" (2) entre dos lugares parados pasa a caminar (0)
     for (let n = 0; n < cantidad; n++) {
+      // Abrimos bucle: for (let k = offsets[n]; k < offsets[n + 1]; k++)
       for (let k = offsets[n]; k < offsets[n + 1]; k++) {
         if (tipos[k] === 2 && !agachados[n] && !agachados[destinos[k]]) tipos[k] = 0;
-      }
+      } // Cerramos bucle (for (let k = offsets[n]; k < offsets[n + 1];…)
     } // Cerramos bucle de tramos
   } // Cerramos condicional de techos levantados
   // Bunkers: { ancla, nodos[], altura, entradas, cupo } ordenados del mejor al peor escondite
@@ -326,13 +355,14 @@ export function crearNavegacionBots(datosMapa) {
   // Grilla espacial 2D plana (sin claves string ni Map.get) para encontrar rápido puntos cercanos
   const CELDA = 64;
   let minCx = Infinity, minCy = Infinity, maxCx = -Infinity, maxCy = -Infinity;
+  // Abrimos bucle: for (let i = 0; i < cantidad; i++)
   for (let i = 0; i < cantidad; i++) {
     const cx = Math.floor(pos[i * 3] / CELDA), cy = Math.floor(pos[i * 3 + 1] / CELDA);
     if (cx < minCx) minCx = cx;
     if (cy < minCy) minCy = cy;
     if (cx > maxCx) maxCx = cx;
     if (cy > maxCy) maxCy = cy;
-  }
+  } // Cerramos bucle (for (let i = 0; i < cantidad; i++))
   const gridW = cantidad ? (maxCx - minCx + 1) : 1;
   const gridH = cantidad ? (maxCy - minCy + 1) : 1;
   const grillaCeldas = new Array(gridW * gridH);
@@ -353,13 +383,16 @@ export function crearNavegacionBots(datosMapa) {
     for (let r = 1; r <= 7; r += 2) {
       const i0 = Math.max(minCx, cx - r), i1 = Math.min(maxCx, cx + r);
       const j0 = Math.max(minCy, cy - r), j1 = Math.min(maxCy, cy + r);
+      // Abrimos bucle: for (let j = j0; j <= j1; j++)
       for (let j = j0; j <= j1; j++) {
         const fila = (j - minCy) * gridW;
         const jInterno = prevR >= 0 && j >= cy - prevR && j <= cy + prevR;
+        // Abrimos bucle: for (let i = i0; i <= i1; i++)
         for (let i = i0; i <= i1; i++) {
           if (jInterno && i >= cx - prevR && i <= cx + prevR) continue;
           const lista = grillaCeldas[fila + (i - minCx)];
           if (!lista) continue;
+          // Abrimos bucle: for (let k = 0; k < lista.length; k++)
           for (let k = 0; k < lista.length; k++) {
             const n = lista[k];
             const dzPen = Math.abs(pos[n * 3 + 2] - z) * 2.5;
@@ -367,21 +400,22 @@ export function crearNavegacionBots(datosMapa) {
             const dx = pos[n * 3] - x, dy = pos[n * 3 + 1] - y;
             const d = Math.sqrt(dx * dx + dy * dy) + dzPen;
             if (d < mejorD) { mejorD = d; mejor = n; }
-          }
-        }
-      }
+          } // Cerramos bucle (for (let k = 0; k < lista.length; k++))
+        } // Cerramos bucle (for (let i = i0; i <= i1; i++))
+      } // Cerramos bucle (for (let j = j0; j <= j1; j++))
       prevR = r;
       if (mejor >= 0 && mejorD <= r * CELDA) break;
     } // Cerramos bucle de radios
     // Abrimos condicional: si está muy lejos de todo, recorremos la red entera
     if (mejor < 0) {
+      // Abrimos bucle: for (let n = 0; n < cantidad; n++)
       for (let n = 0; n < cantidad; n++) {
         const dzPen = Math.abs(pos[n * 3 + 2] - z) * 2.5;
         if (dzPen >= mejorD) continue;
         const dx = pos[n * 3] - x, dy = pos[n * 3 + 1] - y;
         const d = Math.sqrt(dx * dx + dy * dy) + dzPen;
         if (d < mejorD) { mejorD = d; mejor = n; }
-      }
+      } // Cerramos bucle (for (let n = 0; n < cantidad; n++))
     } // Cerramos condicional de búsqueda completa
     return mejor;
   } // Cerramos función nodoCercano
@@ -395,11 +429,14 @@ export function crearNavegacionBots(datosMapa) {
     const cx = Math.floor(x / CELDA), cy = Math.floor(y / CELDA);
     const i0 = Math.max(minCx, cx - r), i1 = Math.min(maxCx, cx + r);
     const j0 = Math.max(minCy, cy - r), j1 = Math.min(maxCy, cy + r);
+    // Abrimos bucle: for (let j = j0; j <= j1; j++)
     for (let j = j0; j <= j1; j++) {
       const fila = (j - minCy) * gridW;
+      // Abrimos bucle: for (let i = i0; i <= i1; i++)
       for (let i = i0; i <= i1; i++) {
         const celda = grillaCeldas[fila + (i - minCx)];
         if (!celda) continue;
+        // Abrimos bucle: for (let k = 0; k < celda.length; k++)
         for (let k = 0; k < celda.length; k++) {
           const n = celda[k];
           const dz = Math.abs(pos[n * 3 + 2] - z);
@@ -407,9 +444,9 @@ export function crearNavegacionBots(datosMapa) {
           const dx = pos[n * 3] - x, dy = pos[n * 3 + 1] - y;
           const d2 = dx * dx + dy * dy;
           if (d2 <= radioSq) lista.push([n, Math.sqrt(d2) + dz * 2.5]);
-        }
-      }
-    }
+        } // Cerramos bucle (for (let k = 0; k < celda.length; k++))
+      } // Cerramos bucle (for (let i = i0; i <= i1; i++))
+    } // Cerramos bucle (for (let j = j0; j <= j1; j++))
     lista.sort((p, q) => p[1] - q[1]);
     for (let i = 0; i < lista.length; i++) lista[i] = lista[i][0];
     return lista;
@@ -443,14 +480,16 @@ export function crearNavegacionBots(datosMapa) {
       this.nodos = [];
     } // Cerramos el constructor
 
+    // Abrimos método vaciar
     vaciar() {
       this.claves.length = 0;
       this.nodos.length = 0;
-    }
+    } // Cerramos método vaciar
 
+    // Abrimos método largo
     get largo() {
       return this.nodos.length;
-    }
+    } // Cerramos método largo
 
     // Abrimos método que agrega un punto con su prioridad
     empujar(n, f) {
@@ -496,22 +535,25 @@ export function crearNavegacionBots(datosMapa) {
 
   // Costo estático precalculado por tramo (evita ~640.000 Math.hypot/s en A* y Dijkstra)
   const costosTramo = new Float32Array(destinos.length);
+  // Abrimos bucle: for (let n = 0; n < cantidad; n++)
   for (let n = 0; n < cantidad; n++) {
     const nx = pos[n * 3], ny = pos[n * 3 + 1], nz = pos[n * 3 + 2];
+    // Abrimos bucle: for (let k = offsets[n]; k < offsets[n + 1]; k++)
     for (let k = offsets[n]; k < offsets[n + 1]; k++) {
       const v = destinos[k];
       const dx = pos[v * 3] - nx, dy = pos[v * 3 + 1] - ny, dz = pos[v * 3 + 2] - nz;
       const largo = Math.sqrt(dx * dx + dy * dy + dz * dz);
       const t = tipos[k];
       costosTramo[k] = esSalto(t) ? largo * 1.4 + 70 + carreraDe(t) * 0.5 : largo * (t === 2 ? 1.3 : 1);
-    }
-  }
+    } // Cerramos bucle (for (let k = offsets[n]; k < offsets[n + 1];…)
+  } // Cerramos bucle (for (let n = 0; n < cantidad; n++))
 
   // Abrimos función: prepara una búsqueda A* (todavía no recorre nada)
   // opciones.semilla + opciones.ruido: cada bot "prefiere" caminos un poco distintos (no van en fila india)
   // opciones.evitar: Set de puntos que ya usan otros (se recargan para que se abran y rodeen)
   // opciones.prohibir: Set de puntos donde se trabó hace poco (muy caros)
   // opciones.tramosProhibidos + opciones.ahora: Map tramo → hasta cuándo está prohibido
+  // Abrimos función crearBusqueda
   function crearBusqueda(desde, hasta, opciones = {}) {
     return { desde, hasta, opciones, gen: 0, terminada: false, camino: null, masCerca: desde, masCercaH: Infinity, expandidos: 0 };
   } // Cerramos función crearBusqueda
@@ -568,10 +610,11 @@ export function crearNavegacionBots(datosMapa) {
         if (genCerrado[v] === gen) continue;
         let costo = costosTramo[k];
         // Un salto que falló varias veces se penaliza fuerte en vez de cortarse del todo (así nunca pierden el único acceso)
+        // Abrimos condicional: si tramosProhibidos
         if (tramosProhibidos) {
           const vence = tramosProhibidos.get(baseN + v);
           if (vence !== undefined && vence > ahoraOp) costo += 2500;
-        }
+        } // Cerramos condicional (tramosProhibidos)
         if (ruido) costo += costo * ruido * ((Math.imul(v + 1, 2654435761) ^ semilla) >>> 0) / 4294967296;
         if (evitar && evitar.has(v)) costo += 70;
         if (prohibir && prohibir.has(v)) costo += 600;
@@ -625,12 +668,13 @@ export function crearNavegacionBots(datosMapa) {
     const lleno = new Uint32Array(cantidad);
     // Abrimos bucle por cada punto de salida y sus tramos
     for (let n = 0; n < cantidad; n++) {
+      // Abrimos bucle: for (let k = offsets[n]; k < offsets[n + 1]; k++)
       for (let k = offsets[n]; k < offsets[n + 1]; k++) {
         const v = destinos[k];
         const i = entradasOffsets[v] + lleno[v]++;
         entradasOrigen[i] = n;
         entradasCosto[i] = costosTramo[k];
-      }
+      } // Cerramos bucle (for (let k = offsets[n]; k < offsets[n + 1];…)
     } // Cerramos bucle de la red invertida
   } // Cerramos bloque de armado
 
@@ -642,6 +686,7 @@ export function crearNavegacionBots(datosMapa) {
     let campo = camposLibres.pop();
     // Abrimos condicional: si no hay ninguno para reciclar, creamos uno con sus arreglos
     if (!campo) {
+      // Abrimos contenedor objeto campo
       campo = {
         dist: new Float32Array(cantidad),
         siguiente: new Int32Array(cantidad), // por dónde seguir desde cada punto para acercarse al objetivo
@@ -681,10 +726,11 @@ export function crearNavegacionBots(datosMapa) {
         const n = entradasOrigen[i];
         if (cerrado[n]) continue;
         let paso = entradasCosto[i];
+        // Abrimos condicional: si tramosProhibidos
         if (tramosProhibidos) {
           const vence = tramosProhibidos.get(n * 65536 + v);
           if (vence !== undefined && vence > ahoraOp) paso += 2500;
-        }
+        } // Cerramos condicional (tramosProhibidos)
         const nd = dv + paso;
         if (nd < dist[n]) { dist[n] = nd; siguiente[n] = v; monticulo.empujar(n, nd); }
       } // Cerramos bucle de entradas
@@ -715,9 +761,10 @@ export function crearNavegacionBots(datosMapa) {
   // Abrimos función: tipo del tramo de "a" a "b" (0 caminando, 1 salto, 2 agachado, -1 no hay tramo directo)
   function tipoTramo(a, b) {
     if (a < 0) return -1;
+    // Abrimos bucle: for (let k = offsets[a]; k < offsets[a + 1]; k++)
     for (let k = offsets[a]; k < offsets[a + 1]; k++) {
       if (destinos[k] === b) return tipos[k];
-    }
+    } // Cerramos bucle (for (let k = offsets[a]; k < offsets[a + 1];…)
     return -1;
   } // Cerramos función tipoTramo
 
@@ -746,10 +793,11 @@ export function crearNavegacionBots(datosMapa) {
     const pares = [];
     // Abrimos bucle: tramos que entran al bunker desde un punto que no es suyo
     for (const v of b.nodos) {
+      // Abrimos bucle: for (let k = entradasOffsets[v]; k < entradasOffsets[v + 1]; k++)
       for (let k = entradasOffsets[v]; k < entradasOffsets[v + 1]; k++) {
         const n = entradasOrigen[k];
         if (bunkerDeNodo[n] !== i) pares.push({ afuera: n, adentro: v });
-      }
+      } // Cerramos bucle (for (let k = entradasOffsets[v]; k < entrada…)
     } // Cerramos bucle de tramos de entrada
     const grupos = [];
     // Abrimos bucle: agrupamos los tramos por cercanía
@@ -763,14 +811,16 @@ export function crearNavegacionBots(datosMapa) {
     b.listaEntradas = grupos.map((g) => {
       const cx = g.pares.reduce((t, x) => t + punto(x.adentro)[0], 0) / g.pares.length;
       const cy = g.pares.reduce((t, x) => t + punto(x.adentro)[1], 0) / g.pares.length;
+      // Abrimos recorrido sort
       const mejor = g.pares.slice().sort((x, y) => {
         const a = punto(x.afuera), c = punto(y.afuera);
         return Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(c[0] - cx, c[1] - cy);
-      })[0];
+      })[0]; // Cerramos recorrido sort
       return { afuera: mejor.afuera, adentro: mejor.adentro, centro: [cx, cy, punto(mejor.adentro)[2]] };
     }); // Cerramos el contenedor array listaEntradas
   }); // Cerramos bucle por bunker
 
+  // Abrimos contenedor objeto
   return { escala, esSalto, carreraDe, pisoPrincipal, col, seVen, trazarPunto, nodoCercano, nodosCerca, enBunker, bunkerDe,
     crearBusqueda, avanzarBusqueda, crearCampo, avanzarCampo, caminoDesdeCampo, liberarCampo, buscarCamino, tipoTramo, punto, centroNodo, esAgachado, cantidad, spawns, bunkers, aMundo, desdeMundo };
 } // Cerramos la función crearNavegacionBots

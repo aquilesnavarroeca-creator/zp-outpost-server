@@ -61,9 +61,10 @@ export class GestorGranadas {
   socketDe(jugador) {
     if (!jugador) return null;
     if (jugador._socket && this.sala.players.has(jugador._socket)) return jugador._socket;
+    // Abrimos bucle: for (const [socket, p] of this.sala.players.entries())
     for (const [socket, p] of this.sala.players.entries()) {
       if (p === jugador) return socket;
-    }
+    } // Cerramos bucle (for (const [socket, p] of this.sala.players.…)
     return null;
   } // Cerramos método socketDe
 
@@ -123,6 +124,7 @@ export class GestorGranadas {
   // Abrimos método: velocidad de salida como en CS 1.6 a partir de hacia dónde mira (en el mapa, Z arriba).
   // Al ángulo se le suman 10° hacia arriba y la fuerza depende de la mira: (90 − ángulo) × 6, con tope de 750.
   // Mirando al frente sale a 600 u/s; mirando abajo sale más suave (así se regula la distancia del tiro)
+  // Abrimos método velocidadLanzamiento
   velocidadLanzamiento(dirVista, config) {
     const largo = Math.hypot(dirVista[0], dirVista[1], dirVista[2]) || 1;
     // Ángulo de la mira en grados con la convención de GoldSrc (positivo = mirando hacia abajo)
@@ -143,11 +145,12 @@ export class GestorGranadas {
   // Devuelve true si se pudo tirar (personas por mensaje, bots directamente)
   lanzar(jugador, armaId, origenMundo, direccionMundo) {
     const sala = this.sala;
+    // Abrimos función rechazar
     const rechazar = () => {
       // Reenviamos la cantidad real para resincronizar si el cliente descontó de forma optimista
       if (!jugador.bot) this.avisarCantidad(jugador);
       return false;
-    };
+    }; // Cerramos función rechazar
     if (sala.roundState !== "PLAYING" || !jugador.alive || !esRolHumano(jugador.role)) return rechazar();
     const arma = obtenerArmaServidor(armaId);
     if (!arma || arma.tipo !== "granada" || !arma.granada) return rechazar();
@@ -182,11 +185,12 @@ export class GestorGranadas {
     // Si el origen quedó dentro de una pared (tirando pegado a un muro), separamos apenas de la superficie
     const libre = nav.trazarPunto(ojos, pos);
     const salida = libre.fraccion < 1
+      // Abrimos contenedor array
       ? [
           libre.fin[0] + libre.normal[0] * FISICA_GRANADA.separacionPared,
           libre.fin[1] + libre.normal[1] * FISICA_GRANADA.separacionPared,
           libre.fin[2] + libre.normal[2] * FISICA_GRANADA.separacionPared
-        ]
+        ] // Cerramos contenedor array
       : pos;
     // Abrimos el contenedor objeto granada
     const granada = {
@@ -294,6 +298,7 @@ export class GestorGranadas {
       // Abrimos condicional: no chocó con nada → avanza (solo trazamos piso si |vz| < 80: ahorra ~75% de trazados en vuelo)
       if (tr.fraccion >= 1 && !tr.todoSolido) {
         pos[0] = _hastaGranada[0]; pos[1] = _hastaGranada[1]; pos[2] = _hastaGranada[2];
+        // Abrimos condicional: si Math.abs(vel[2]) < 80
         if (Math.abs(vel[2]) < 80) {
           _pisoGranada[0] = pos[0]; _pisoGranada[1] = pos[1]; _pisoGranada[2] = pos[2] - 2;
           const piso = nav.trazarPunto(pos, _pisoGranada);
@@ -304,10 +309,11 @@ export class GestorGranadas {
             if (vel[2] < 0) vel[2] = 0;
             if (vel[0] * vel[0] + vel[1] * vel[1] < VEL_QUIETA_SQ) granada.quieta = true;
           } // Cerramos condicional de rodado
-        }
+        } // Cerramos condicional (Math.abs(vel[2]) < 80)
         continue;
       } // Cerramos condicional de vuelo libre
       // Si quedó metida en sólido, la detenemos en el lugar (evita flotar hacia arriba por la normal de respaldo)
+      // Abrimos condicional: si tr.todoSolido
       if (tr.todoSolido) {
         vel[0] = vel[1] = vel[2] = 0;
         granada.quieta = true;
@@ -393,6 +399,7 @@ export class GestorGranadas {
     const g = granada.config;
     const ahora = Date.now() / 1000;
     const esNemesis = victima.role === ROLES.NEMESIS;
+    // Abrimos contenedor objeto victima.quemadura
     victima.quemadura = {
       hasta: ahora + g.duracionSeg,
       atacante: granada.dueno,
@@ -400,7 +407,7 @@ export class GestorGranadas {
       arma: granada.arma,
       danioPorSeg: g.danioPorSeg * (esNemesis ? g.nemesisDanio : 1),
       lentitud: esNemesis ? g.nemesisLentitud : g.lentitud
-    };
+    }; // Cerramos contenedor objeto victima.quemadura
     this.quemados.add(victima);
     // Los bots saben quién los prendió (se dan vuelta a buscarlo)
     if (granada.dueno && granada.dueno.alive) this.sala.bots.alSerHerido(victima, granada.dueno);
@@ -494,11 +501,12 @@ export class GestorGranadas {
       // Si el que la tiró se fue de la sala o ya no es humano, el fuego quema igual pero sin premio para nadie
       const sockAtacante = q.atacante ? this.socketDe(q.atacante) : null;
       const atacanteValido = Boolean(q.atacante && sockAtacante && esRolHumano(q.atacante.role));
+      // Abrimos contenedor objeto (argumento de this.sala.aplicarDanioAZombie)
       this.sala.aplicarDanioAZombie(atacanteValido ? sockAtacante : null, atacanteValido ? q.atacante : null, victima, danio, {
         arma: q.arma,
         fuego: true,
         atacanteId: q.atacanteId
-      });
+      }); // Cerramos contenedor objeto (argumento de this.sala.aplicarDanioAZombie)
     } // Cerramos bucle de quemaduras
   } // Cerramos método actualizarQuemaduras
 
@@ -511,6 +519,7 @@ export class GestorGranadas {
     // Abrimos bucle: nadie queda prendido fuego ni congelado (avisamos unfreeze si estaba congelado)
     for (const p of this.sala.players.values()) {
       p.quemadura = null;
+      // Abrimos condicional: si p.congelado
       if (p.congelado) {
         p.congelado = null;
         this.sala.broadcast({ type: "unfreeze", id: p.id });

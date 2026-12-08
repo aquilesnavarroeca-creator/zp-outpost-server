@@ -130,6 +130,7 @@ export const ETIQUETAS_SLOT = {
 //   sonidos ................... .wav por evento (se elige uno al azar): disparo, sacarCargador, meterCargador, cerrojo
 //                               los que falten usan el sonido sintetizado del juego
 //   minLevel .................. nivel mínimo para elegirla en el menú
+// Abrimos contenedor objeto CATALOGO_ARMAS
 export const CATALOGO_ARMAS = {
   // Abrimos el contenedor objeto del AK-47 (slot primario, modelos .gltf de CS 1.6)
   ak47: {
@@ -230,6 +231,7 @@ export const CATALOGO_ARMAS = {
   // Abrimos el contenedor objeto de la Granada de Hielo (mismo slot que la de fuego: la tecla 4 alterna entre las dos).
   // Congela a los zombies a la vista dentro del radio: no se pueden mover, saltar ni atacar mientras dura el hielo.
   // Explota al tocar a un zombie (sirve para frenar al que está por infectarte) o, si no toca a nadie, con la mecha
+  // Abrimos contenedor objeto hielo
   hielo: {
     id: "hielo",
     nombre: "GRANADA DE HIELO",
@@ -283,6 +285,7 @@ export const CONFIG_GRANADAS = {
 //   "normal"   ... se gastan balas y reserva (comportamiento clásico)
 //   "reserva"  ... la reserva es infinita: hay que recargar, pero nunca te quedás sin balas
 //   "cargador" ... el cargador nunca baja: se dispara sin parar y no hace falta recargar
+// Abrimos contenedor objeto CONFIG_MUNICION
 export const CONFIG_MUNICION = {
   modo: "reserva"
 }; // Cerramos el contenedor objeto CONFIG_MUNICION
@@ -389,6 +392,7 @@ export function obtenerArmaActivaDeLoadout(loadout) {
   // Abrimos bucle sobre los slots en orden de prioridad para devolver la primera arma válida equipada
   for (const slot of SLOTS_ARMAS_VALIDOS) {
     const armaId = loadout[slot];
+    // Abrimos condicional: si armaId && CATALOGO_ARMAS[armaId]
     if (armaId && CATALOGO_ARMAS[armaId]) {
       return armaId;
     } // Cerramos condicional de arma válida en slot
@@ -404,8 +408,11 @@ export function obtenerArmaActivaDeLoadout(loadout) {
 // "techos": túneles/escondites tan bajos que había que entrar agachado; se levanta su techo para que un jugador
 // (y un zombie) pase parado. techo = altura actual del techo (unidades de GoldSrc), subir = cuánto se levanta,
 // caja = [xMin, yMin, xMax, yMax] de la zona (solo se toca el techo que está a esa altura dentro de la caja)
+// Abrimos contenedor objeto AJUSTES_MAPAS
 export const AJUSTES_MAPAS = {
+  // Abrimos contenedor objeto zm_fox
   zm_fox: {
+    // Abrimos contenedor array techos
     techos: [
       { techo: -48, subir: 10, caja: [-497, -497, -431, -255] },  // túnel del medio, lado oeste (64 → 74 de alto)
       { techo: -48, subir: 10, caja: [-225, -497, -159, -255] },  // túnel del medio, lado este
@@ -418,7 +425,9 @@ export const AJUSTES_MAPAS = {
     ] // Cerramos el contenedor array techos de zm_fox
   }, // Cerramos el contenedor objeto zm_fox
   // zm_fox_v2 comparte estos túneles con zm_fox (mismas alturas y zonas); no tiene el "entrepiso alto" ni el túnel del este
+  // Abrimos contenedor objeto zm_fox_v2
   zm_fox_v2: {
+    // Abrimos contenedor array techos
     techos: [
       { techo: -48, subir: 10, caja: [-497, -497, -431, -255] },  // túnel del medio, lado oeste
       { techo: -48, subir: 10, caja: [-225, -497, -159, -255] },  // túnel del medio, lado este

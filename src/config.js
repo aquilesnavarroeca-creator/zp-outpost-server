@@ -6,7 +6,8 @@
 export const CONFIG_SALA = {
   maxPlayers: 32,
   minPlayersToStart: 2,
-  cantidadBots: 20,        // Bots del servidor (Humanos/Zombies/Nemesis). 0 = sin bots. Juegan en zm_outpost
+  mapa: "zm_outpost",      // Mapa del servidor (bots, granadas y spawns): "zm_outpost" o "zm_fox_v2". Debe coincidir con el del cliente
+  cantidadBots: 20,        // Bots del servidor (Humanos/Zombies/Nemesis). 0 = sin bots. Juegan en CONFIG_SALA.mapa
   prepSeconds: 10,
   roundSeconds: 120,
   roundEndPauseSeconds: 5,
