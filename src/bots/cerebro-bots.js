@@ -62,6 +62,7 @@ export const AJUSTES_BOTS = {
   hieloEncima: 130,        // más cerca que esto, la tira sí o sí (si se acuerda)
   hieloLlegadaSeg: 1.1,    // o si el zombie llega a su alcance de garra en menos de esto
   // --- Clases de zombie que eligen al subir de nivel (probabilidad según la clase del bot)
+  probAlma: { novato: 0.35, experimentado: 0.5, experto: 0.65 },      // a nivel 2 algunos eligen a Alma Wade (rápida)
   probEnfermera: { novato: 0.35, experimentado: 0.5, experto: 0.65 }, // a nivel 3 algunos eligen la Enfermera
   probFat: { novato: 0.35, experimentado: 0.5, experto: 0.65 },       // a nivel 5 algunos eligen al Zombie Gordo (Fatout)
   cubrirseRegenSeg: [3, 5],   // la que regenera se queda más tiempo a cubierto (se cura mientras espera)
@@ -1188,11 +1189,23 @@ export class GestorBotsZP {
     this.estadisticas.rutas.caminosDeCampo++;
   } // Cerramos método entregarDesdeCampo
 
-  // Abrimos método: al llegar a nivel 3 el bot decide una vez si juega con la Enfermera, y al llegar a nivel 5
-  // decide una vez si cambia al Zombie Gordo (igual que una persona desde el menú: se aplica al revivir o próxima ronda)
+  // Abrimos método: al llegar a nivel 2/3/5 el bot decide una vez si juega con Alma Wade, Enfermera o Zombie Gordo
+  // (igual que una persona desde el menú: se aplica al revivir o próxima ronda)
   revisarClaseZombie(socketFalso, cerebro) {
     const p = cerebro.player;
     const nivel = p.level || 1;
+    // Decisión de nivel 2: Alma Wade (rápida)
+    if (!cerebro.claseAlmaDecidida) {
+      const alma = CLASES_ZOMBIES_SERVIDOR.zombie_alma;
+      if (alma && nivel >= alma.minLevel) {
+        cerebro.claseAlmaDecidida = true;
+        if (Math.random() < (AJUSTES_BOTS.probAlma[cerebro.perfil.clase] || 0.5)) {
+          this.sala.elegirClaseZombieJugador(p, alma, socketFalso);
+          console.log(`[BOT] ${p.name} eligió a Alma Wade (nivel ${nivel})`);
+          this.evento("eligio_alma");
+        }
+      }
+    }
     // Decisión de nivel 3: Enfermera
     if (!cerebro.claseZombieDecidida) {
       const enfermera = CLASES_ZOMBIES_SERVIDOR.zombie_enfermera;
