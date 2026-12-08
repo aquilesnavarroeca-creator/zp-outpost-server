@@ -209,7 +209,7 @@ export const CATALOGO_ARMAS = {
     modelos: {
       v: "models/armas/v_fuegoout.gltf",
       p: "models/armas/p_fuegoout.gltf",
-      w: "models/armas/w_fuegoout.gltf"
+      w: "models/armas/p_fuegoout.gltf"
     }, // Cerramos contenedor objeto modelos
     // Abrimos contenedor objeto granada con su comportamiento (unidades de GoldSrc: 1 u = 2,5 cm)
     granada: {
@@ -348,17 +348,23 @@ export const CLASE_ZOMBIE_DEFAULT_ID = "zombie_clasico";
 
 // Abrimos la función auxiliar que devuelve la configuración de un arma válida del catálogo
 export function obtenerArma(armaId) {
-  return CATALOGO_ARMAS[armaId] || CATALOGO_ARMAS[ARMA_DEFAULT_ID];
+  return (typeof armaId === "string" && Object.prototype.hasOwnProperty.call(CATALOGO_ARMAS, armaId))
+    ? CATALOGO_ARMAS[armaId]
+    : CATALOGO_ARMAS[ARMA_DEFAULT_ID];
 } // Cerramos la función auxiliar obtenerArma
 
 // Abrimos la función auxiliar que devuelve la configuración de una clase humana válida del catálogo
 export function obtenerClaseHumana(claseId) {
-  return CLASES_HUMANOS[claseId] || CLASES_HUMANOS[CLASE_HUMANO_DEFAULT_ID];
+  return (typeof claseId === "string" && Object.prototype.hasOwnProperty.call(CLASES_HUMANOS, claseId))
+    ? CLASES_HUMANOS[claseId]
+    : CLASES_HUMANOS[CLASE_HUMANO_DEFAULT_ID];
 } // Cerramos la función auxiliar obtenerClaseHumana
 
 // Abrimos la función auxiliar que devuelve la configuración de una clase zombie válida del catálogo
 export function obtenerClaseZombie(claseId) {
-  return CLASES_ZOMBIES[claseId] || CLASES_ZOMBIES[CLASE_ZOMBIE_DEFAULT_ID];
+  return (typeof claseId === "string" && Object.prototype.hasOwnProperty.call(CLASES_ZOMBIES, claseId))
+    ? CLASES_ZOMBIES[claseId]
+    : CLASES_ZOMBIES[CLASE_ZOMBIE_DEFAULT_ID];
 } // Cerramos la función auxiliar obtenerClaseZombie
 
 // Abrimos la función auxiliar que crea el equipamiento inicial por slots para un jugador nuevo

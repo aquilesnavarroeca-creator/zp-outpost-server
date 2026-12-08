@@ -312,7 +312,7 @@ function deslizarBsp(col, casco, origen, vel, dt) {
 // Abrimos la función principal de movimiento (todo en unidades de GoldSrc)
 // estado = { origen: [x,y,z] centro de la caja, vel: [x,y,z], enSuelo, agachado (pedido), agachadoReal }
 // Devuelve { enSuelo, agachado, subioEscalon (unidades), aterrizo (velocidad z previa) }
-function moverJugadorBsp(col, estado, dt) {
+function moverJugadorBsp(col, estado, dt, enEscalera = false) {
     const origen = estado.origen;
     const vel = estado.vel;
     const enSueloAntes = estado.enSuelo;
@@ -343,8 +343,8 @@ function moverJugadorBsp(col, estado, dt) {
     const velZPrevia = vel[2];
     let subioEscalon = 0;
 
-    // Abrimos condicional: caminando en el piso usamos la lógica de escalones; en el aire, deslizamiento simple
-    if (estado.enSuelo && vel[2] <= 0) {
+    // Abrimos condicional: caminando en el piso usamos la lógica de escalones; en el aire o escalera, deslizamiento simple
+    if (!enEscalera && estado.enSuelo && vel[2] <= 0) {
         vel[2] = 0;
         const inicio = origen.slice();
         const velInicio = vel.slice();
@@ -381,18 +381,17 @@ function moverJugadorBsp(col, estado, dt) {
 
     // --- ¿Estamos parados sobre algo? (miramos 2 unidades abajo; si veníamos caminando, "pegamos" al piso al bajar escalones)
     let enSuelo = false;
-    // Abrimos condicional: solo buscamos piso si no venimos subiendo rápido (como PM_CategorizePosition: más de
-    // 180 u/s hacia arriba es un salto). Caminando cuesta arriba la velocidad queda apenas positiva al deslizar por la
-    // rampa: antes eso contaba como "en el aire" y el jugador casi no podía avanzar (frenaba el control aéreo)
-    if (vel[2] <= 180) {
-        const distancia = estado.enSuelo ? ALTURA_ESCALON : 2;
+    // Abrimos condicional: solo buscamos piso si no venimos subiendo rápido (en escalera solo al bajar o quietos,
+    // para que jugadores ralentizados/quemados no queden pegados al piso al empezar a subir)
+    if (enEscalera ? vel[2] <= 0 : vel[2] <= 180) {
+        const distancia = (!enEscalera && estado.enSuelo) ? ALTURA_ESCALON : 2;
         const abajo = col.trazar(casco, origen, [origen[0], origen[1], origen[2] - distancia]);
         // Abrimos condicional: piso caminable debajo
         if (!abajo.todoSolido && abajo.fraccion < 1 && abajo.normal[2] >= NORMAL_SUELO_MINIMA) {
             enSuelo = true;
             // Abrimos condicional: bajamos pegados al piso (escalones hacia abajo) sin "volar"
-            if (estado.enSuelo || abajo.fraccion * distancia <= 2) {
-                if (estado.enSuelo) subioEscalon += abajo.fin[2] - origen[2];
+            if ((!enEscalera && estado.enSuelo) || abajo.fraccion * distancia <= 2) {
+                if (!enEscalera && estado.enSuelo) subioEscalon += abajo.fin[2] - origen[2];
                 origen[2] = abajo.fin[2];
             } // Cerramos condicional de pegado al piso
             vel[2] = 0;
@@ -497,7 +496,7 @@ function simularMovimientoCS(col, est, ent, dt) {
         vel[2] = ent.adelante * sentido * cv.velocidadEscalera * multVel;
         vel[0] = wx * velDeseada * 0.6;
         vel[1] = wy * velDeseada * 0.6;
-        const res = moverJugadorBsp(col, est, dt);
+        const res = moverJugadorBsp(col, est, dt, true);
         res.enEscalera = true;
         return res;
     } // Cerramos condicional de escalera

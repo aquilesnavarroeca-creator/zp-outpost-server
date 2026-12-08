@@ -62,7 +62,7 @@ export const modoInfection = {
       stats: elegido.stats,
       zombieClass: elegido.zombieClass,
       zombieModel: elegido.zombieModel,
-      isFirstZombie: true,
+      isFirstZombie: false,
       isReplacement: true,
       seconds: room.roundTimer
     }; // Cerramos el contenedor objeto paqueteReemplazo

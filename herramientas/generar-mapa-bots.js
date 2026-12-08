@@ -56,9 +56,9 @@ export function serializarColision(datos, buffer) {
     planos: aBase64(planos),
     tiposPlano: aBase64(tiposPlano),
     modelos: modelos.map((m) => ({ min: m.min.map(redondear), max: m.max.map(redondear), nodosCasco: m.nodosCasco.slice() })),
-    // Solo las entidades que usa la colisión: paredes/puertas sólidas y escaleras
+    // Solo las entidades que usa la colisión: paredes/puertas sólidas (visibles y con colisión) y escaleras
     entidades: datos.entidades
-      .filter((e) => /^\*\d+$/.test(e.model || "") && (e.classname === "func_ladder" || ENTIDADES_SOLIDAS.has(e.classname)))
+      .filter((e) => /^\*\d+$/.test(e.model || "") && e.zhlt_noclip !== "1" && e.zhlt_invisible !== "1" && (e.classname === "func_ladder" || ENTIDADES_SOLIDAS.has(e.classname)))
       .map((e) => (e.origin ? { classname: e.classname, model: e.model, origin: e.origin } : { classname: e.classname, model: e.model })),
     nodos0: aBase64(nodos0),
     hojas0: aBase64(hojas0)

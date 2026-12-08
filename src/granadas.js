@@ -87,7 +87,7 @@ export class GestorGranadas {
       count: jugador.granadas || 0,
       counts: { ...(jugador.granadasPorTipo || {}) }
     }; // Cerramos el contenedor objeto paqueteCantidad
-    socket.send(JSON.stringify(paqueteCantidad));
+    this.sala.enviarASocket(socket, paqueteCantidad);
   } // Cerramos método avisarCantidad
 
   // Abrimos método: al pasar a humano (inicio de ronda o revivir como humano) recibe sus granadas de cada tipo
@@ -132,32 +132,51 @@ export class GestorGranadas {
   // Devuelve true si se pudo tirar (personas por mensaje, bots directamente)
   lanzar(jugador, armaId, origenMundo, direccionMundo) {
     const sala = this.sala;
-    if (sala.roundState !== "PLAYING" || !jugador.alive || !esRolHumano(jugador.role)) return false;
+    const rechazar = () => {
+      // Reenviamos la cantidad real para resincronizar si el cliente descontó de forma optimista
+      if (!jugador.bot) this.avisarCantidad(jugador);
+      return false;
+    };
+    if (sala.roundState !== "PLAYING" || !jugador.alive || !esRolHumano(jugador.role)) return rechazar();
     const arma = obtenerArmaServidor(armaId);
-    if (!arma || arma.tipo !== "granada" || !arma.granada) return false;
-    if (!(this.cantidad(jugador, arma.id) > 0)) return false;
-    // Abrimos condicional: el origen tiene que estar pegado al jugador (nadie tira granadas desde la otra punta)
+    if (!arma || arma.tipo !== "granada" || !arma.granada) return rechazar();
+    if (!(this.cantidad(jugador, arma.id) > 0)) return rechazar();
+    // Abrimos condicional: el origen tiene que ser finito y estar pegado al jugador (nadie tira granadas desde la otra punta)
+    if (!Number.isFinite(origenMundo.x) || !Number.isFinite(origenMundo.y) || !Number.isFinite(origenMundo.z)) return rechazar();
     const distanciaOrigen = Math.hypot(origenMundo.x - jugador.x, origenMundo.y - jugador.y, origenMundo.z - jugador.z);
-    if (!Number.isFinite(distanciaOrigen) || distanciaOrigen > FISICA_GRANADA.maxDistanciaOrigen) return false;
+    if (!Number.isFinite(distanciaOrigen) || distanciaOrigen > FISICA_GRANADA.maxDistanciaOrigen) return rechazar();
     // Cerramos condicional de origen
+    if (!Number.isFinite(direccionMundo.x) || !Number.isFinite(direccionMundo.y) || !Number.isFinite(direccionMundo.z)) return rechazar();
     const largoDir = Math.hypot(direccionMundo.x, direccionMundo.y, direccionMundo.z);
-    if (!Number.isFinite(largoDir) || largoDir < 1e-4) return false;
+    if (!Number.isFinite(largoDir) || largoDir < 1e-4) return rechazar();
+
+    const nav = this.navegacion();
+    const g = arma.granada;
+    // Normalizamos la dirección ANTES de convertir a unidades GoldSrc para evitar overflow a Infinity/NaN
+    const dirUnitX = direccionMundo.x / largoDir;
+    const dirUnitY = direccionMundo.y / largoDir;
+    const dirUnitZ = direccionMundo.z / largoDir;
+    const dirMapa = nav.desdeMundo(dirUnitX, dirUnitY, dirUnitZ);
+    const largoMapa = Math.hypot(dirMapa[0], dirMapa[1], dirMapa[2]);
+    if (!Number.isFinite(largoMapa) || largoMapa < 1e-6) return rechazar();
+    const dir = [dirMapa[0] / largoMapa, dirMapa[1] / largoMapa, dirMapa[2] / largoMapa];
+    const pos = nav.desdeMundo(origenMundo.x, origenMundo.y, origenMundo.z);
+    const ojos = nav.desdeMundo(jugador.x, jugador.y, jugador.z);
+    if (!pos.every(Number.isFinite) || !ojos.every(Number.isFinite) || !dir.every(Number.isFinite)) return rechazar();
 
     jugador.granadasPorTipo[arma.id]--;
     this.recontar(jugador);
     this.avisarCantidad(jugador);
 
-    const nav = this.navegacion();
-    const g = arma.granada;
-    const pos = nav.desdeMundo(origenMundo.x, origenMundo.y, origenMundo.z);
-    // La conversión al mapa también escala (divide por 0,025): la volvemos a dejar de largo 1
-    const dirMapa = nav.desdeMundo(direccionMundo.x, direccionMundo.y, direccionMundo.z);
-    const largoMapa = Math.hypot(dirMapa[0], dirMapa[1], dirMapa[2]);
-    const dir = [dirMapa[0] / largoMapa, dirMapa[1] / largoMapa, dirMapa[2] / largoMapa];
-    // Si el origen quedó dentro de una pared (tirando pegado a un muro), la granada sale desde los ojos
-    const ojos = nav.desdeMundo(jugador.x, jugador.y, jugador.z);
+    // Si el origen quedó dentro de una pared (tirando pegado a un muro), separamos apenas de la superficie
     const libre = nav.trazarPunto(ojos, pos);
-    const salida = libre.fraccion < 1 ? libre.fin : pos;
+    const salida = libre.fraccion < 1
+      ? [
+          libre.fin[0] + libre.normal[0] * FISICA_GRANADA.separacionPared,
+          libre.fin[1] + libre.normal[1] * FISICA_GRANADA.separacionPared,
+          libre.fin[2] + libre.normal[2] * FISICA_GRANADA.separacionPared
+        ]
+      : pos;
     // Abrimos el contenedor objeto granada
     const granada = {
       id: this.siguienteId++,
@@ -267,6 +286,12 @@ export class GestorGranadas {
         } // Cerramos condicional de rodado
         continue;
       } // Cerramos condicional de vuelo libre
+      // Si quedó metida en sólido, la detenemos en el lugar (evita flotar hacia arriba por la normal de respaldo)
+      if (tr.todoSolido) {
+        granada.vel[0] = granada.vel[1] = granada.vel[2] = 0;
+        granada.quieta = true;
+        break;
+      } // Cerramos protección de granada dentro de sólido
       // Chocó: queda apenas separada de la superficie y rebota perdiendo energía
       const n = tr.normal;
       granada.pos = [tr.fin[0] + n[0] * FISICA_GRANADA.separacionPared, tr.fin[1] + n[1] * FISICA_GRANADA.separacionPared, tr.fin[2] + n[2] * FISICA_GRANADA.separacionPared];
@@ -302,7 +327,11 @@ export class GestorGranadas {
     const sala = this.sala;
     const nav = this.navegacion();
     const g = granada.config;
-    const centro = [granada.pos[0], granada.pos[1], granada.pos[2] + 8];
+    // Subimos el centro de explosión hasta 8 u sin atravesar techos bajos (si no, seVen falla para todos)
+    const arribaExp = nav.trazarPunto(granada.pos, [granada.pos[0], granada.pos[1], granada.pos[2] + 8]);
+    const centro = arribaExp.fraccion < 1
+      ? [arribaExp.fin[0], arribaExp.fin[1], arribaExp.fin[2] - 0.5]
+      : arribaExp.fin;
     const m = nav.aMundo(granada.pos);
     // Abrimos el contenedor objeto paqueteExplosion
     const paqueteExplosion = {

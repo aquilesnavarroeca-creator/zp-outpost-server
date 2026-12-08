@@ -122,7 +122,9 @@ export const CONFIG_MODOS = {
 
 // Abrimos la función auxiliar que devuelve la configuración del modo activo con respaldo seguro a infection
 export function obtenerConfigModo(modeId) {
-  return CONFIG_MODOS[modeId] || CONFIG_MODOS.infection;
+  return (typeof modeId === "string" && Object.prototype.hasOwnProperty.call(CONFIG_MODOS, modeId))
+    ? CONFIG_MODOS[modeId]
+    : CONFIG_MODOS.infection;
 } // Cerramos la función auxiliar obtenerConfigModo
 
 // Abrimos la función auxiliar que calcula cuántos zombies iniciales tocan según la cantidad de jugadores

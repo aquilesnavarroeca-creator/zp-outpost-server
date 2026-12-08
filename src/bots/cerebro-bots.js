@@ -329,16 +329,92 @@ export class GestorBotsZP {
 
   // Abrimos método que saca a todos los bots (cuando no queda ningún jugador real)
   quitarTodos() {
+    const nav = this._nav;
     for (const [socketFalso, cerebro] of this.bots) {
       this.sala.players.delete(socketFalso);
       this.sala.broadcast({ type: "leave", id: cerebro.player.id });
     }
     this.bots.clear();
-    // Vaciamos la cola de rutas y los cálculos compartidos (ya no hay bots que los esperen)
+    // Vaciamos la cola de rutas, campos compartidos y estado táctico de la sala
     this.colaRutas.clear();
     this.busquedaActiva = null;
+    if (nav) {
+      for (const c of this.campos.values()) nav.liberarCampo(c.campo);
+    }
     this.campos.clear();
+    this.reservas.clear();
+    this.escuadrones.clear();
+    this.ubicacionHumanos.clear();
+    this.historialPos.clear();
+    this.cupoRonda.clear();
+    this.alertas.clear();
+    this.bunkerCaido.clear();
+    this.afueraDesde = 0;
+    this.humanosAfuera = 0;
   } // Cerramos método quitarTodos
+
+  // Abrimos método: retira 1 bot para hacer lugar a una persona real cuando la sala llega a maxPlayers
+  quitarUnBot() {
+    if (this.bots.size === 0) return false;
+    let elegido = null;
+    // Preferimos sacar un bot no crítico (y si hay alguno muerto, mejor aún)
+    for (const par of this.bots.entries()) {
+      const p = par[1].player;
+      if (!p.alive) { elegido = par; break; }
+      if (!this.esRolCritico(p)) elegido = par;
+    }
+    if (!elegido) elegido = this.bots.entries().next().value;
+    if (!elegido) return false;
+    const [socketFalso, cerebro] = elegido;
+    this.olvidarRutas(cerebro);
+    for (const [nodo, dueno] of this.reservas) if (dueno === cerebro) this.reservas.delete(nodo);
+    this.historialPos.delete(cerebro.player.id);
+    this.bots.delete(socketFalso);
+    this.sala.players.delete(socketFalso);
+    this.sala.broadcast({ type: "leave", id: cerebro.player.id });
+    return true;
+  } // Cerramos método quitarUnBot
+
+  // Abrimos método: ubica a un jugador real en un spawn libre del mapa (evita posición vieja al revivir)
+  ubicarJugadorEnSpawn(player) {
+    const nav = this.navegacion();
+    if (!nav || !nav.spawns.length) return;
+    const nodo = nav.spawns[Math.floor(Math.random() * nav.spawns.length)];
+    const c = nav.centroNodo(nodo);
+    const agachado = nav.esAgachado(nodo);
+    const m = nav.aMundo([c[0], c[1], c[2] + (agachado ? OJOS_AGACHADO : OJOS_PARADO)]);
+    player.x = m.x;
+    player.y = m.y;
+    player.z = m.z;
+    player.yaw = azar(-Math.PI, Math.PI);
+    player.pitch = 0;
+    player.crouch = agachado;
+    player.dirtyMove = true;
+    this.historialPos.delete(player.id);
+  } // Cerramos método ubicarJugadorEnSpawn
+
+  // Abrimos método: limpia estado residual de un bot cuando cambia de rol en vivo (infección / Primer Zombie / Nemesis)
+  alCambiarRol(player) {
+    const cerebro = this.cerebroDe(player);
+    if (!cerebro) return;
+    this.olvidarRutas(cerebro);
+    cerebro.bunker = -1;
+    cerebro.puesto = -1;
+    cerebro.objetivo = null;
+    cerebro.memoria.clear();
+    cerebro.vistoDesde.clear();
+    cerebro.pista = null;
+    cerebro.rastroId = null;
+    cerebro.camino = [];
+    cerebro.repensarEn = 0;
+    cerebro.tiroGranada = null;
+    cerebro.panicoHasta = 0;
+    cerebro.recargandoHasta = 0;
+    cerebro.recargandoArma = null;
+    cerebro.refugio = null;
+    cerebro.escuadron = null;
+    cerebro.directo = null;
+  } // Cerramos método alCambiarRol
 
   // Abrimos método: pone al bot en un spawn al azar del mapa (inicio de ronda o respawn de zombie)
   reubicar(cerebro) {
@@ -371,6 +447,12 @@ export class GestorBotsZP {
     cerebro.decidirEn = 0; cerebro.inicioRonda = Date.now() / 1000; cerebro.llegoRegistrado = false;
     cerebro.panicoHasta = 0; cerebro.bajoPresion = false; cerebro.kiteEn = 0; cerebro.oleadaHasta = 0; cerebro.oleadaHecha = false;
     cerebro.prohibidos = new Map(); cerebro.reeligioNemesis = false; cerebro.huyoDe = -99; cerebro.huidas = 0;
+    cerebro.empujado = false; cerebro.empujadoHasta = 0; cerebro.destrabeHasta = 0;
+    cerebro.filaAccion = null; cerebro.filaHasta = 0; cerebro.filaSeg = 0;
+    cerebro.prefiereSueltosHasta = 0; cerebro.proximaCubierta = 0;
+    if (cerebro.trabas) cerebro.trabas.clear();
+    cerebro.umbralRecarga = azar(0.4, 0.7);
+    cerebro.recargandoArma = null;
     // Armas: cargadores llenos y en la mano el arma que prefiere este bot
     const p = cerebro.player;
     cerebro.municion = { ak47: obtenerArmaServidor("ak47").magSize || 30, deagle: obtenerArmaServidor("deagle").magSize || 7 };
@@ -396,7 +478,16 @@ export class GestorBotsZP {
   reubicarTodos() {
     this.escuadrones.clear();
     this.ubicacionHumanos.clear();
+    this.reservas.clear();
+    this.afueraDesde = 0;
     this.humanosAfuera = 0;
+    const nav = this._nav;
+    if (nav) {
+      for (const c of this.campos.values()) nav.liberarCampo(c.campo);
+    }
+    this.campos.clear();
+    this.colaRutas.clear();
+    this.busquedaActiva = null;
     // Entre rondas purgamos saltos cuya prohibición venció y cuentas de fallas viejas (sesiones largas)
     const ahora = Date.now() / 1000;
     for (const [clave, vence] of this.tramosRotos) if (vence <= ahora) this.tramosRotos.delete(clave);
@@ -418,7 +509,7 @@ export class GestorBotsZP {
   // "datos": { danioArma, distanciaMundo, cabeza } (si falta, empuje base como antes)
   empujar(player, dx, dz, datos = {}) {
     const cerebro = this.cerebroDe(player);
-    if (!cerebro || cerebro.tramoFisico) return;
+    if (!cerebro) return;
     const largo = Math.hypot(dx, dz);
     if (largo < 1e-4) return;
     const A = AJUSTES_BOTS;
@@ -431,14 +522,18 @@ export class GestorBotsZP {
     // Resistencia al empuje del rol (Nemesis 0.05: casi nada). Ojo: 0 es válido, no se reemplaza por 1
     const resistencia = (player.stats && typeof player.stats.knockbackMult === "number") ? player.stats.knockbackMult : 1;
     if (resistencia <= 0) return;
+    // En el aire o durante saltos de tramoFisico se aplica la mitad del empuje (igual que a los jugadores reales)
+    const factorAire = !cerebro.est.enSuelo ? 0.5 : 1;
     const fuerza = A.empujeBala * porArma * porDistancia * (datos.cabeza ? A.empujeCabeza : 1)
-      * resistencia * (1 + 0.6 * Math.max(0, this.equilibrio));
+      * resistencia * factorAire * (1 + 0.6 * Math.max(0, this.equilibrio));
     const antes = Math.hypot(cerebro.est.vel[0], cerebro.est.vel[1]);
     // Física hasta que se disipe el empujón (mínimo 0,1 s para que se note, máximo 0,8 s)
-    const ahoraEmpuje = Date.now() / 1000;
-    cerebro.empujadoHasta = ahoraEmpuje + 0.1;
-    if (!cerebro.empujado) cerebro.empujeDesde = ahoraEmpuje;
-    cerebro.empujado = true;
+    if (!cerebro.tramoFisico) {
+      const ahoraEmpuje = Date.now() / 1000;
+      cerebro.empujadoHasta = ahoraEmpuje + 0.1;
+      if (!cerebro.empujado) cerebro.empujeDesde = ahoraEmpuje;
+      cerebro.empujado = true;
+    }
     // El mundo del juego usa z = -y del mapa
     cerebro.est.vel[0] += (dx / largo) * fuerza;
     cerebro.est.vel[1] += (-dz / largo) * fuerza;
@@ -620,21 +715,21 @@ export class GestorBotsZP {
     const clase = cerebro.perfil.clase;
     const suficientes = p.role === ROLES.NEMESIS ? AJUSTES_BOTS.vistosNemesis
       : zombie ? (AJUSTES_BOTS.vistosZombie[clase] || 4) : AJUSTES_BOTS.vistosHumano;
-    let rayos = 0;
+    const presupuestoRayos = { usados: 0 };
     // Abrimos bucle de candidatos ordenados por distancia
     for (const c of candidatos) {
-      if (visibles.length >= suficientes || rayos >= AJUSTES_BOTS.maxRayosPercepcion) break;
+      if (visibles.length >= suficientes || presupuestoRayos.usados >= AJUSTES_BOTS.maxRayosPercepcion) break;
       const hx = c.o[0] - yo[0], hy = c.o[1] - yo[1];
       const h = Math.hypot(hx, hy) || 1;
       const dentroDelCampo = (hx * adelanteX + hy * adelanteY) / h >= Math.cos(mitadCampo);
       if (!dentroDelCampo && c.d > AJUSTES_BOTS.oidoCerca) continue;
       // C5: ¿hay luz suficiente para verlo a esta distancia? (de cerca se lo oye y se lo nota igual)
-      if (c.d > AJUSTES_BOTS.oidoCerca && c.d > this.alcanceVision(cerebro, c, ahora)) continue;
-      rayos++;
+      if (c.d > AJUSTES_BOTS.oidoCerca && c.d > this.alcanceVision(cerebro, c, ahora, presupuestoRayos)) continue;
+      presupuestoRayos.usados++;
       // Rayo al pecho; si está tapado, uno de respaldo a la cabeza (alguien que asoma solo la cabeza detrás de una caja)
       if (!nav.seVen(ojos, [c.o[0], c.o[1], c.o[2] + 8])) {
         const cabeza = c.jugador.crouch ? AJUSTES_BOTS.rayosAgachado[0] : AJUSTES_BOTS.rayosParado[0];
-        rayos++;
+        presupuestoRayos.usados++;
         if (!nav.seVen(ojos, [c.o[0], c.o[1], c.o[2] + cabeza])) continue;
       }
       cerebro.memoria.set(c.jugador.id, { o: c.o, t: ahora, visto: true });
@@ -693,7 +788,7 @@ export class GestorBotsZP {
   } // Cerramos método iluminaA
 
   // Abrimos método: hasta qué distancia puede ver este bot al candidato "c" según la luz (C5)
-  alcanceVision(cerebro, c, ahora) {
+  alcanceVision(cerebro, c, ahora, presupuestoRayos = null) {
     const p = cerebro.player;
     // Zombies y Nemesis: visión nocturna, alcance completo
     if (esRolZombie(p.role)) return AJUSTES_BOTS.alcanceMaximo;
@@ -703,11 +798,15 @@ export class GestorBotsZP {
     // Abrimos bucle: la linterna de algún compañero cercano lo ilumina
     for (const otro of this.sala.players.values()) {
       if (otro === p || !esRolHumano(otro.role) || !otro.flashlight || !otro.alive) continue;
+      if (presupuestoRayos && presupuestoRayos.usados >= AJUSTES_BOTS.maxRayosPercepcion) break;
       const o = this.origenDe(otro);
       if (Math.hypot(o[0] - yo[0], o[1] - yo[1], o[2] - yo[2]) > AJUSTES_BOTS.companeroLinterna) continue;
       // Su linterna tiene que llegar de verdad (sin una pared en el medio)
-      if (this.iluminaA(otro, c.o) && this.navegacion().seVen([o[0], o[1], o[2] + (otro.crouch ? OJOS_AGACHADO : OJOS_PARADO)], [c.o[0], c.o[1], c.o[2] + 8])) {
-        return AJUSTES_BOTS.alcanceLinterna;
+      if (this.iluminaA(otro, c.o)) {
+        if (presupuestoRayos) presupuestoRayos.usados++;
+        if (this.navegacion().seVen([o[0], o[1], o[2] + (otro.crouch ? OJOS_AGACHADO : OJOS_PARADO)], [c.o[0], c.o[1], c.o[2] + 8])) {
+          return AJUSTES_BOTS.alcanceLinterna;
+        }
       }
     } // Cerramos bucle de compañeros
     // Un zombie (o el Nemesis) que está atacando o recibiendo balazos se delata en cualquier modo
@@ -803,18 +902,39 @@ export class GestorBotsZP {
   // Mientras espera (1 o 2 ticks como mucho, normalmente), el bot sigue con su camino anterior.
   // "campoDe": ID del humano que persigue (si muchos zombies van tras él, comparten un solo cálculo)
   // "posHumano": dónde está ese humano (para reutilizar el cálculo mientras no se mueva más de 64 u)
+  // Abrimos método: indica si el bot ya tiene una búsqueda A* o campo compartido pendiente de entrega
+  tieneRutaPendiente(cerebro) {
+    if (this.colaRutas.has(cerebro)) return true;
+    if (this.busquedaActiva && this.busquedaActiva.cerebro === cerebro) return true;
+    for (const c of this.campos.values()) if (c.esperando.has(cerebro)) return true;
+    return false;
+  } // Cerramos método tieneRutaPendiente
+
   irA(cerebro, destino, evitar = null, campoDe = null, posHumano = null) {
     // ¿Se trabó hace poco? Entonces necesita una ruta propia que rodee esos puntos (ni atajo ni campo compartido)
     const ahora = Date.now() / 1000;
     let trabado = false;
     for (const hasta of (cerebro.trabas || new Map()).values()) if (hasta > ahora) { trabado = true; break; }
     if (trabado) campoDe = null;
+    // Si ya está en curso un A* hacia el mismo destino, no duplicamos un segundo pedido en la cola
+    if (campoDe === null && this.busquedaActiva && this.busquedaActiva.cerebro === cerebro && this.busquedaActiva.busqueda.hasta === destino) {
+      return;
+    }
+    // Si ya está esperando un campo compartido vigente para el mismo humano, mantenemos la espera sin reiniciarla
+    if (campoDe !== null && campoDe !== undefined) {
+      const campoAct = this.campos.get(campoDe);
+      if (campoAct && !campoAct.campo.terminada && campoAct.esperando.has(cerebro)) {
+        const cerca = posHumano && campoAct.pos &&
+          Math.hypot(posHumano[0] - campoAct.pos[0], posHumano[1] - campoAct.pos[1], posHumano[2] - campoAct.pos[2]) < 64;
+        if (cerca && ahora - campoAct.creadoEn < AJUSTES_BOTS.vidaCampoSeg) return;
+      }
+    }
     // Cancelamos cualquier espera en campos compartidos viejos para que no pisen este nuevo destino
     for (const c of this.campos.values()) c.esperando.delete(cerebro);
     // Si ya había un pedido de este bot, lo reemplazamos (Map mantiene su lugar en la fila y la hora del pedido)
     const anterior = this.colaRutas.get(cerebro);
-    this.colaRutas.set(cerebro, { destino, evitar, campoDe, posHumano, pedidoEn: anterior ? anterior.pedidoEn : Date.now() / 1000 });
-    if (!cerebro.esperaDesde) cerebro.esperaDesde = Date.now() / 1000;
+    this.colaRutas.set(cerebro, { destino, evitar, campoDe, posHumano, pedidoEn: anterior ? anterior.pedidoEn : ahora });
+    if (!cerebro.esperaDesde) cerebro.esperaDesde = ahora;
   } // Cerramos método irA
 
   // Abrimos método: descarta los pedidos de ruta pendientes de un bot
@@ -892,10 +1012,22 @@ export class GestorBotsZP {
         } // Cerramos condicional de búsqueda terminada
         continue;
       }
-      // 2) Un campo compartido a medio calcular (solo hasta su cupo del tick; el resto queda para los A* normales)
+      // 2) Un campo compartido a medio calcular con zombies aún esperando (solo hasta su cupo del tick)
       let campoPendiente = null;
       const cupoCampo = Math.min(presupuesto, AJUSTES_BOTS.cupoCampoPorTick - usadoCampos);
-      if (cupoCampo > 0) for (const c of this.campos.values()) if (!c.campo.terminada) { campoPendiente = c; break; }
+      if (cupoCampo > 0) {
+        for (const [idCampo, c] of this.campos) {
+          if (c.campo.terminada) continue;
+          if (c.esperando.size === 0) {
+            // Nadie espera este campo inconcluso: lo reciclamos en vez de desperdiciar CPU
+            nav.liberarCampo(c.campo);
+            this.campos.delete(idCampo);
+            continue;
+          }
+          campoPendiente = c;
+          break;
+        }
+      }
       if (campoPendiente) {
         const usados = nav.avanzarCampo(campoPendiente.campo, cupoCampo);
         presupuesto -= usados; usadoTick += usados; usadoCampos += usados;
@@ -1133,8 +1265,8 @@ export class GestorBotsZP {
     const errorRad = (AJUSTES_BOTS.errorGranadaGrados[cerebro.perfil.clase] || 3) * Math.PI / 180;
     const rumbo = Math.atan2(pecho[1] - ojos[1], pecho[0] - ojos[0]) + azar(-errorRad, errorRad);
     let mejor = null;
-    // Abrimos bucle: inclinaciones de mira (grados, positivo = hacia abajo)
-    for (let grados = -10; grados <= 50; grados += 5) {
+    // Abrimos bucle: inclinaciones de mira (grados, positivo = hacia abajo; barrido liviano de 7 ángulos)
+    for (let grados = -10; grados <= 50; grados += 10) {
       const pRad = grados * Math.PI / 180 + azar(-errorRad, errorRad);
       const vista = [Math.cos(pRad) * Math.cos(rumbo), Math.cos(pRad) * Math.sin(rumbo), -Math.sin(pRad)];
       // Abrimos el contenedor objeto de prueba (mismo vuelo que una granada real, sin agregarla al juego)
@@ -1147,8 +1279,8 @@ export class GestorBotsZP {
       } // Cerramos bucle de vuelo
       if (!mejor || cerca < mejor.cerca) mejor = { vista, cerca };
     } // Cerramos bucle de inclinaciones
-    // Si ni así le pega, igual la tira hacia sus pies: con la mecha explota cerca y lo congela por el radio
-    return mejor ? mejor.vista : null;
+    // Solo la tira si realmente pasa dentro del alcance útil de congelamiento (evita desperdiciarla contra paredes)
+    return (mejor && mejor.cerca <= (config.radio || 240) * 0.9) ? mejor.vista : null;
   } // Cerramos método apuntarHielo
 
   // Abrimos método: dirección (en el mapa) para que la granada caiga en "destino". Prueba el tiro bajo y el alto,
@@ -1174,11 +1306,11 @@ export class GestorBotsZP {
         if (nav.seVen([fin[0], fin[1], fin[2] + 8], [destino[0], destino[1], destino[2] + 26])) mejor = { vista, error: errorFin, grados };
       } // Cerramos condicional de mejor tiro
     }; // Cerramos función probar
-    // Abrimos bucle: barrido grueso de la mira (de mirar arriba a mirar bien abajo, como haría una persona)
-    for (let grados = -40; grados <= 70; grados += 10) probar(grados);
+    // Abrimos bucle: barrido grueso de la mira (8 ángulos en vez de 12 para cuidar CPU de Workers)
+    for (let grados = -35; grados <= 70; grados += 15) probar(grados);
     // Cerramos bucle de barrido
     // Afinamos alrededor del mejor
-    if (mejor) { const g0 = mejor.grados; probar(g0 - 5); probar(g0 + 5); }
+    if (mejor) { const g0 = mejor.grados; probar(g0 - 7); probar(g0 + 7); }
     // Solo la tira si cae cerca del grupo (si no, la guarda para otra oportunidad)
     return mejor && mejor.error < 150 ? mejor.vista : null;
   } // Cerramos método apuntarGranada
@@ -1281,7 +1413,7 @@ export class GestorBotsZP {
     if (this.sala.roundState === "WAITING") {
       cerebro.bunker = -1;
       cerebro.caminando = true;
-      if (cerebro.camino.length === 0 || ahora >= cerebro.repensarEn) {
+      if (!this.tieneRutaPendiente(cerebro) && (cerebro.camino.length === 0 || ahora >= cerebro.repensarEn)) {
         this.irA(cerebro, Math.floor(Math.random() * nav.cantidad));
         cerebro.repensarEn = ahora + azar(6, 14);
       }
@@ -1335,9 +1467,9 @@ export class GestorBotsZP {
       }
     }
 
-    // --- Pánico en curso: corre sin pensar
+    // --- Pánico en curso: corre sin pensar (no cancelamos mientras la ruta asincrónica sigue en cola)
     if (ahora < cerebro.panicoHasta) {
-      if (cerebro.camino.length === 0) cerebro.panicoHasta = 0;
+      if (cerebro.camino.length === 0 && !this.tieneRutaPendiente(cerebro)) cerebro.panicoHasta = 0;
       return;
     }
 
@@ -1483,6 +1615,7 @@ export class GestorBotsZP {
     p.weapon = id;
     cerebro.cambioHasta = ahora + azar(0.45, 0.7);
     cerebro.recargandoHasta = 0;
+    cerebro.recargandoArma = null;
     cerebro.balasRafaga = 0;
     this.sala.broadcast({ type: "weapon_switch", id: p.id, weapon: id, slot: arma.slot }, socketFalso);
   } // Cerramos método cambiarArma
@@ -1491,6 +1624,12 @@ export class GestorBotsZP {
   manejarArmas(socketFalso, cerebro, objetivo, ahora) {
     const p = cerebro.player;
     if (!p.stats || !p.stats.hasWeapon || ahora < cerebro.cambioHasta || ahora < cerebro.recargandoHasta) return;
+    // Si terminó una recarga en curso, recién ahora cargamos las balas (evita cancelar recarga gratis)
+    if (cerebro.recargandoArma) {
+      this.cargarDesdeReserva(cerebro, cerebro.recargandoArma);
+      cerebro.recargandoArma = null;
+      cerebro.umbralRecarga = azar(0.4, 0.7);
+    }
     const principal = cerebro.perfil.principal;
     const otra = principal === "ak47" ? "deagle" : "ak47";
     const otraEnMano = cerebro.arma === "ak47" ? "deagle" : "ak47";
@@ -1525,7 +1664,8 @@ export class GestorBotsZP {
       return;
     }
     const lleno = obtenerArmaServidor(cerebro.arma).magSize || 30;
-    if (cerebro.municion[cerebro.arma] < lleno * azar(0.4, 0.7)) {
+    const umbral = cerebro.umbralRecarga || 0.55;
+    if (cerebro.municion[cerebro.arma] < lleno * umbral) {
       // El experto escalona: si un compañero del bunker está recargando y hay zombies cerca, espera y cubre
       if (cerebro.perfil.escalona && cerebro.bunker >= 0 && cerebro.municion[cerebro.arma] > 0 && this.recuerdoMasReciente(cerebro)) {
         for (const otro of this.bots.values()) {
@@ -1568,7 +1708,7 @@ export class GestorBotsZP {
     // Sin reserva (modo "normal"): no puede recargar; el manejo de armas intentará la otra
     if (!(cerebro.reserva && cerebro.reserva[cerebro.arma] > 0)) return;
     cerebro.recargandoHasta = ahora + (arma.reloadTime || 2.4) * azar(1, 1.1);
-    this.cargarDesdeReserva(cerebro, cerebro.arma);
+    cerebro.recargandoArma = cerebro.arma;
     this.sala.broadcast({ type: "weapon_reload", id: cerebro.player.id, weapon: arma.id }, socketFalso);
   }
 
@@ -1576,6 +1716,7 @@ export class GestorBotsZP {
   disparar(socketFalso, cerebro, enemigo, ahora) {
     const p = cerebro.player;
     if (!p.stats || !p.stats.hasWeapon) return;
+    if (!enemigo || !enemigo.jugador || !enemigo.jugador.alive || !esRolZombie(enemigo.jugador.role)) return;
     if (ahora < cerebro.recargandoHasta || ahora < cerebro.cambioHasta) return;
     if ((cerebro.municion[cerebro.arma] || 0) <= 0) return;
     // Reflejos propios: cada bot tarda distinto en reaccionar desde que lo vio
@@ -1584,16 +1725,18 @@ export class GestorBotsZP {
     if (ahora < cerebro.proximoDisparo) return;
     if (cerebro.desvioMirada > 0.3) return;
 
-    // C4: tres rayos al blanco (cabeza, pecho, piernas), más bajos si está agachado. Si los tres están tapados no tira
+    // C4: tres rayos al blanco usando su posición VIVA (evita disparar a través de paredes por caché de 0.32 s)
     const nav = this.navegacion();
     const yoOjos = cerebro.est.origen;
+    const posEnemigo = this.origenDe(enemigo.jugador);
+    const distEnemigo = Math.hypot(posEnemigo[0] - yoOjos[0], posEnemigo[1] - yoOjos[1], posEnemigo[2] - yoOjos[2]);
     const ojosTirador = [yoOjos[0], yoOjos[1], yoOjos[2] + (cerebro.est.agachadoReal ? OJOS_AGACHADO : OJOS_PARADO)];
     const alturas = enemigo.jugador.crouch ? AJUSTES_BOTS.rayosAgachado : AJUSTES_BOTS.rayosParado;
     const libres = [false, false, false];
     let cuantosLibres = 0;
     // Abrimos bucle de los tres rayos
     for (let r = 0; r < 3; r++) {
-      libres[r] = nav.seVen(ojosTirador, [enemigo.o[0], enemigo.o[1], enemigo.o[2] + alturas[r]]);
+      libres[r] = nav.seVen(ojosTirador, [posEnemigo[0], posEnemigo[1], posEnemigo[2] + alturas[r]]);
       if (libres[r]) cuantosLibres++;
     } // Cerramos bucle de rayos
     if (cuantosLibres === 0) return;
@@ -1618,9 +1761,9 @@ export class GestorBotsZP {
     }
     p.ultimoDisparoEn = ahora;
     this.oirDisparo(p);
-    if (cerebro.bunker >= 0) this.alertas.set(cerebro.bunker, { o: [enemigo.o[0], enemigo.o[1], enemigo.o[2] + 10], t: ahora });
+    if (cerebro.bunker >= 0) this.alertas.set(cerebro.bunker, { o: [posEnemigo[0], posEnemigo[1], posEnemigo[2] + 10], t: ahora });
 
-    const t = Math.min(1, enemigo.d / 2000);
+    const t = Math.min(1, distEnemigo / 2000);
     let prob = (AJUSTES_BOTS.punteriaCerca + (AJUSTES_BOTS.punteriaLejos - AJUSTES_BOTS.punteriaCerca) * t) * cerebro.perfil.punteria;
     if (esPistola) prob *= 1.15;
     if (balaEnRafaga > 4) prob *= 0.8; // el retroceso abre la ráfaga (incluida la última bala)
@@ -1631,18 +1774,18 @@ export class GestorBotsZP {
     // C4: cobertura parcial (detrás de una caja solo asoma la cabeza, por ejemplo)
     prob *= (libres[0] && cuantosLibres === 1) ? AJUSTES_BOTS.coberturaSoloCabeza : AJUSTES_BOTS.coberturaPunteria[cuantosLibres];
     // C4: blanco que cruza de costado. Lo que cuenta es la velocidad angular (de cerca cruza "más rápido")
-    const v = this.velocidadDe(enemigo.jugador, enemigo.o, ahora);
-    const lx = enemigo.o[0] - yoOjos[0], ly = enemigo.o[1] - yoOjos[1];
+    const v = this.velocidadDe(enemigo.jugador, posEnemigo, ahora);
+    const lx = posEnemigo[0] - yoOjos[0], ly = posEnemigo[1] - yoOjos[1];
     const lh = Math.hypot(lx, ly) || 1;
     // Lo que cruza de costado y lo que salta (bunny hop) cuesta seguirlo
     const lateral = Math.abs((v[0] * ly - v[1] * lx) / lh) + Math.abs(v[2]) * 0.5;
-    const angular = lateral / Math.max(100, enemigo.d);
+    const angular = lateral / Math.max(100, distEnemigo);
     prob /= 1 + angular * (AJUSTES_BOTS.seguimientoLateral[cerebro.perfil.clase] || 1.5);
     this.anotar(cerebro, "tiros");
     // Abrimos condicional: la bala pega
     if (Math.random() < prob) {
       const yo = cerebro.est.origen;
-      const largo = Math.max(1, enemigo.d);
+      const largo = Math.max(1, distEnemigo);
       // Solo puede ser a la cabeza si la cabeza está a la vista; si es lo único que asoma, todo impacto es a la cabeza
       const soloCabeza = libres[0] && cuantosLibres === 1;
       const cabeza = libres[0] && (soloCabeza || Math.random() < cerebro.perfil.probCabeza * (esPistola ? 1.4 : 1));
@@ -1651,9 +1794,9 @@ export class GestorBotsZP {
       this.sala.procesarImpactoBala(socketFalso, p, {
         targetId: enemigo.jugador.id,
         isHeadshot: cabeza,
-        dx: (enemigo.o[0] - yo[0]) / largo,
+        dx: (posEnemigo[0] - yo[0]) / largo,
         dy: 0,
-        dz: -(enemigo.o[1] - yo[1]) / largo
+        dz: -(posEnemigo[1] - yo[1]) / largo
       });
     } // Cerramos condicional de bala que pega
   } // Cerramos método disparar
@@ -1667,11 +1810,13 @@ export class GestorBotsZP {
     cerebro.directo = null;
     cerebro.quieto = false;
     cerebro.caminando = false;
-    // Si lo infectaron adentro de un bunker, el bunker "cayó" (los compañeros reaccionan según su clase)
-    if (cerebro.bunker >= 0) this.bunkerCaido.set(cerebro.bunker, ahora);
     cerebro.bunker = -1;
+    cerebro.puesto = -1;
     const yo = cerebro.est.origen;
-    const presa = cerebro.objetivo;
+    const presaRaw = cerebro.objetivo;
+    const presa = (presaRaw && presaRaw.jugador && presaRaw.jugador.alive && esRolHumano(presaRaw.jugador.role))
+      ? { jugador: presaRaw.jugador, o: this.origenDe(presaRaw.jugador), d: presaRaw.d }
+      : null;
 
     // Otros zombies: evitamos sus caminos para rodear en vez de ir en fila (el novato no: va derecho)
     const evitar = new Set();
@@ -1769,10 +1914,10 @@ export class GestorBotsZP {
           const lateral = Math.abs((v[0] * (presa.o[1] - yo[1]) - v[1] * (presa.o[0] - yo[0])) / (horizontal || 1));
           pega = Math.random() < AJUSTES_BOTS.aciertoGarra * (1 - 0.3 * this.equilibrio) * Math.max(0.3, 1 - lateral / 400);
         } // Cerramos condicional de borde
-        this.sala.broadcast({ type: "zombie_swing", id: p.id, enAire: !pega }, socketFalso);
+        const impactoReal = pega ? Boolean(this.sala.procesarGarra(socketFalso, p, { targetId: presa.jugador.id })) : false;
+        this.sala.broadcast({ type: "zombie_swing", id: p.id, enAire: !impactoReal }, socketFalso);
         p.ultimoAtaqueEn = ahora;
-        if (pega) this.sala.procesarGarra(socketFalso, p, { targetId: presa.jugador.id });
-        if (pega && cerebro.nem) cerebro.nem.golpes++;
+        if (impactoReal && cerebro.nem) cerebro.nem.golpes++;
       }
       // Entrando al bunker: los "saltarines" van saltando para que no les peguen siempre en la cabeza.
       // El Nemesis NO va saltando: con su gravedad baja cada salto lo deja mucho tiempo en el aire sin poder
@@ -1795,7 +1940,7 @@ export class GestorBotsZP {
           cerebro.frenadoDesde = ahora;
         }
       } else cerebro.posFrenado = null;
-      if (!cerebro.directo && !cerebro.tramoFisico && (ahora >= cerebro.repensarEn || cerebro.camino.length === 0)) {
+      if (!cerebro.directo && !cerebro.tramoFisico && (ahora >= cerebro.repensarEn || (cerebro.camino.length === 0 && !this.tieneRutaPendiente(cerebro)))) {
         // De lejos no van todos al mismo punto: cada uno apunta a un lugar cercano distinto
         const dispersion = horizontal > 450 && !esNemesis ? 140 : 0;
         let hacia = [presa.o[0] + azar(-dispersion, dispersion), presa.o[1] + azar(-dispersion, dispersion), presa.o[2]];
@@ -1869,7 +2014,7 @@ export class GestorBotsZP {
       cerebro.pista = null;
       pista = null;
     }
-    if (!cerebro.tramoFisico && (ahora >= cerebro.repensarEn || cerebro.camino.length === 0)) {
+    if (!cerebro.tramoFisico && (ahora >= cerebro.repensarEn || (cerebro.camino.length === 0 && !this.tieneRutaPendiente(cerebro)))) {
       if (pista) this.irA(cerebro, nav.nodoCercano(pista[0], pista[1], pista[2] - 36), evitar);
       else if (cerebro.camino.length === 0) this.irA(cerebro, Math.floor(Math.random() * nav.cantidad), evitar);
       cerebro.repensarEn = ahora + azar(0.8, 1.6);
@@ -1883,11 +2028,10 @@ export class GestorBotsZP {
     return nav.bunkerDe(nav.nodoCercano(o[0], o[1], o[2] - (j.crouch ? 18 : 36)));
   } // Cerramos método bunkerDeJugador
 
-  // Abrimos método: marca un bunker como caído cuando infectan a un humano (persona o bot) adentro
+  // Abrimos método: marca un bunker como caído cuando infectan a un humano (persona o bot) físicamente adentro
   registrarBunkerCaido(jugador) {
     if (!jugador) return;
-    const c = this.cerebroDe(jugador);
-    const b = (c && c.bunker >= 0) ? c.bunker : this.bunkerDeJugador(jugador);
+    const b = this.bunkerDeJugador(jugador);
     if (b >= 0) this.bunkerCaido.set(b, Date.now() / 1000);
   } // Cerramos método registrarBunkerCaido
 
@@ -2001,14 +2145,17 @@ export class GestorBotsZP {
     if (afuera === 0) this.afueraDesde = 0;
     else if (!this.afueraDesde) this.afueraDesde = ahora;
     const tolerado = this.escuadrones.size > 0 && afuera === 1 && ahora - this.afueraDesde < 4;
-    // Sin asedio en ronda Nemesis, si queda gente afuera (fuera de la tolerancia) o si no hay humanos
-    if (this.sala.roundMode === "nemesis" || (afuera > 0 && !tolerado) || vivos === 0) {
+    // Sin asedio en ronda Nemesis, si queda gente afuera (fuera de la tolerancia), si no hay humanos o no queda ningún bunker defendido
+    if (this.sala.roundMode === "nemesis" || (afuera > 0 && !tolerado) || vivos === 0 || defensores.size === 0) {
       for (const c of this.bots.values()) c.escuadron = null;
       this.escuadrones.clear();
       return;
     }
     // Bunkers que cayeron (sin defensores): el escuadrón se disuelve y sus zombies se reasignan
     for (const [b] of this.escuadrones) if (!defensores.has(b)) this.escuadrones.delete(b);
+    for (const c of this.bots.values()) {
+      if (c.escuadron && !this.escuadrones.has(c.escuadron.bunker)) c.escuadron = null;
+    }
     // Zombies disponibles: bots vivos, no Nemesis, no AFK
     const zombies = [...this.bots.values()].filter((c) => c.player.alive && esRolZombie(c.player.role)
       && c.player.role !== ROLES.NEMESIS && !(ahora < (c.afkHasta || 0)));
@@ -2627,11 +2774,14 @@ export class GestorBotsZP {
     const tf = cerebro.tramoFisico;
     const b = nav.punto(tf.nodo);
     const stats = p.stats || {};
-    // Abrimos condicional: congelado por una granada de hielo en el piso → espera quieto sin gastar el tiempo del tramo
-    if (est.enSuelo && this.sala.granadas.estaCongelado(p)) {
+    // Abrimos condicional: congelado por una granada de hielo → frena en el lugar (en el aire sigue cayendo sin avanzar)
+    const congelado = this.sala.granadas.estaCongelado(p);
+    if (est.enSuelo && congelado) {
       est.vel[0] = est.vel[1] = 0;
       return;
     } // Cerramos condicional de congelado
+    const lentitud = this.sala.granadas.lentitudDe(p);
+    if (congelado) { est.vel[0] = 0; est.vel[1] = 0; }
     tf.t += dt;
     for (let i = 0; i < 2; i++) {
       let dx = b[0] - o[0], dy = b[1] - o[1];
@@ -2639,17 +2789,16 @@ export class GestorBotsZP {
       if (h > 0.01) { dx /= h; dy /= h; }
       // El salto se dispara al pasar por el punto A (después de la carrera, si la hay)
       const pasoA = !tf.a || (o[0] - tf.a[0]) * tf.dirA[0] + (o[1] - tf.a[1]) * tf.dirA[1] >= -2;
-      const saltar = tf.salto && !tf.despego && est.enSuelo && pasoA;
+      const saltar = !congelado && tf.salto && !tf.despego && est.enSuelo && pasoA;
       const antes = o.slice();
       simularMovimientoCS(nav.col, est, {
-        adelante: h > 3 ? 1 : 0, lado: 0, dirX: dx, dirY: dy,
+        adelante: (!congelado && h > 3) ? 1 : 0, lado: 0, dirX: dx, dirY: dy,
         saltar,
         agachar: tf.salto ? (tf.despego && !est.enSuelo) || (est.agachadoReal && !nav.col.hayLugar(1, [o[0], o[1], o[2] + 18])) : (nav.esAgachado(tf.nodo) && h < 40),
         caminar: false,
-        // En los saltos usamos los valores de un jugador común (los mismos con que se verificó la red):
-        // así ningún bot salta más alto ni más lejos de lo que puede una persona
-        // (el Nemesis sí usa su gravedad baja: salta directo a las alturas)
-        multVelocidad: tf.salto && p.role !== ROLES.NEMESIS ? 1 : (stats.speedMult || 1) * cerebro.perfil.velocidad,
+        // En los saltos usamos los valores de un jugador común (los mismos con que se verificó la red),
+        // multiplicados por la lentitud real del fuego/hielo
+        multVelocidad: (tf.salto && p.role !== ROLES.NEMESIS ? 1 : (stats.speedMult || 1) * cerebro.perfil.velocidad) * lentitud,
         multGravedad: tf.salto && p.role !== ROLES.NEMESIS ? 1 : (stats.gravityMult || 1),
         mirandoArriba: b[2] > this.pies(cerebro) + 4
       }, dt / 2);

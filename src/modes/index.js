@@ -11,13 +11,15 @@ export const REGISTRO_MODOS = {
 
 // Abrimos la función auxiliar que devuelve el módulo de un modo por ID (con respaldo seguro a infection)
 export function obtenerModuloModo(modeId) {
-  return REGISTRO_MODOS[modeId] || modoInfection;
+  return (typeof modeId === "string" && Object.prototype.hasOwnProperty.call(REGISTRO_MODOS, modeId))
+    ? REGISTRO_MODOS[modeId]
+    : modoInfection;
 } // Cerramos la función auxiliar obtenerModuloModo
 
 // Abrimos la función que elige el modo al terminar el countdown (respetando modoForzado si existe)
 export function elegirModoParaRonda(totalJugadores, modoForzado = null) {
   // Abrimos condicional: si se forzó un modo válido desde consola para pruebas, lo aplicamos directo
-  if (modoForzado && REGISTRO_MODOS[modoForzado]) {
+  if (typeof modoForzado === "string" && Object.prototype.hasOwnProperty.call(REGISTRO_MODOS, modoForzado)) {
     return REGISTRO_MODOS[modoForzado];
   } // Cerramos condicional de modo forzado
 

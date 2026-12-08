@@ -49,9 +49,12 @@ export function crearNavegacionBots(datosMapa) {
   const cajasVista = [];
   for (const ent of c.entidades || []) {
     if (!ENTIDADES_VISTA_SOLIDAS.has(ent.classname)) continue;
+    if (ent.zhlt_noclip === "1" || ent.zhlt_invisible === "1") continue;
     const m = /^\*(\d+)$/.exec(ent.model || "");
     const modelo = m && c.modelos[Number(m[1])];
     if (!modelo) continue;
+    // Descartamos entidades no sólidas (zhlt_noclip: cascos 1..3 en -1) para que no creen cajas invisibles
+    if (modelo.nodosCasco && modelo.nodosCasco[1] === -1 && modelo.nodosCasco[2] === -1 && modelo.nodosCasco[3] === -1) continue;
     const origen = (ent.origin || "0 0 0").split(/\s+/).map(Number);
     cajasVista.push({ min: modelo.min.map((v, k) => v + origen[k]), max: modelo.max.map((v, k) => v + origen[k]) });
   }
@@ -65,8 +68,8 @@ export function crearNavegacionBots(datosMapa) {
       const techoNuevo = a.techo + a.subir;
       // Si el tramo entra o transcurre en la caja del techo levantado y arranca por debajo del techo nuevo
       if (!enXY(x1, y1) || z1 < a.techo - 1 || z1 >= techoNuevo - 0.1) continue;
-      // Si el destino sigue dentro del hueco levantado → aire libre
-      if (enXY(x2, y2) && z2 < techoNuevo - 0.1) return { aire: true };
+      // Si el tramo permanece por debajo del techo nuevo (aunque salga lateralmente de la caja) → aire libre en el hueco
+      if (z2 < techoNuevo - 0.1) return { aire: true };
       // Si sube y cruza el techo nuevo dentro de la caja → choca contra el techo nuevo
       if (z2 >= techoNuevo - 0.1 && z2 > z1 + 1e-5) {
         const t = (techoNuevo - 0.1 - z1) / (z2 - z1);
@@ -95,12 +98,15 @@ export function crearNavegacionBots(datosMapa) {
   // Abrimos función: ¿el segmento p1→p2 cruza algo sólido en el árbol visual? (recorrido exacto, como el motor:
   // no se "cuela" por paredes finitas como pasaba al tomar muestras)
   function segmentoLibre(n, x1, y1, z1, x2, y2, z2) {
+    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(z1) ||
+        !Number.isFinite(x2) || !Number.isFinite(y2) || !Number.isFinite(z2)) return false;
     // Abrimos bucle (iteramos mientras el segmento quede de un solo lado; recursión solo al cortar un plano)
     while (n >= 0) {
       const p = nodos0[n * 3];
       const nx = planos[p * 4], ny = planos[p * 4 + 1], nz = planos[p * 4 + 2], d = planos[p * 4 + 3];
       const t1 = nx * x1 + ny * y1 + nz * z1 - d;
       const t2 = nx * x2 + ny * y2 + nz * z2 - d;
+      if (!Number.isFinite(t1) || !Number.isFinite(t2)) return false;
       if (t1 >= 0 && t2 >= 0) { n = nodos0[n * 3 + 1]; continue; }
       if (t1 < 0 && t2 < 0) { n = nodos0[n * 3 + 2]; continue; }
       const f = t1 / (t1 - t2);
@@ -126,12 +132,19 @@ export function crearNavegacionBots(datosMapa) {
   // las granadas). Devuelve { fraccion, normal } del primer sólido, o null si el camino está libre.
   // "normalEntrada" es la cara por la que entró a la hoja actual (la del último plano que cruzó)
   function primerChoque(n, x1, y1, z1, x2, y2, z2, f1, f2, normalEntrada) {
+    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(z1) ||
+        !Number.isFinite(x2) || !Number.isFinite(y2) || !Number.isFinite(z2)) {
+      return { fraccion: f1, normal: normalEntrada || [0, 0, 1], empiezaSolido: !normalEntrada };
+    }
     // Abrimos bucle (igual que segmentoLibre, pero llevando la fracción recorrida)
     while (n >= 0) {
       const p = nodos0[n * 3];
       const nx = planos[p * 4], ny = planos[p * 4 + 1], nz = planos[p * 4 + 2], d = planos[p * 4 + 3];
       const t1 = nx * x1 + ny * y1 + nz * z1 - d;
       const t2 = nx * x2 + ny * y2 + nz * z2 - d;
+      if (!Number.isFinite(t1) || !Number.isFinite(t2)) {
+        return { fraccion: f1, normal: normalEntrada || [0, 0, 1], empiezaSolido: !normalEntrada };
+      }
       if (t1 >= 0 && t2 >= 0) { n = nodos0[n * 3 + 1]; continue; }
       if (t1 < 0 && t2 < 0) { n = nodos0[n * 3 + 2]; continue; }
       const f = t1 / (t1 - t2);
@@ -253,8 +266,8 @@ export function crearNavegacionBots(datosMapa) {
   // Abrimos función: punto de la red más cercano a una posición (x, y, altura de los PIES, en unidades)
   function nodoCercano(x, y, z) {
     let mejor = -1, mejorD = Infinity;
-    // Abrimos bucle por radios crecientes de celdas
-    for (let r = 0; r <= 6 && mejor < 0; r += 2) {
+    // Abrimos bucle por radios crecientes de celdas (sigue expandiendo si el mejor candidato está más lejos por diferencia en Z)
+    for (let r = 0; r <= 6; r += 2) {
       const cx = Math.floor(x / CELDA), cy = Math.floor(y / CELDA);
       for (let i = cx - r - 1; i <= cx + r + 1; i++) {
         for (let j = cy - r - 1; j <= cy + r + 1; j++) {
@@ -267,6 +280,7 @@ export function crearNavegacionBots(datosMapa) {
           } // Cerramos bucle de candidatos
         }
       }
+      if (mejor >= 0 && mejorD <= (r + 1) * CELDA) break;
     } // Cerramos bucle de radios
     // Abrimos condicional: si está muy lejos de todo, recorremos la red entera
     if (mejor < 0) {
