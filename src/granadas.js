@@ -2,7 +2,7 @@
 // El servidor es la autoridad: el cliente solo avisa "la tiré desde acá hacia allá" y el resto se calcula acá.
 // Todo trabaja en UNIDADES DE GOLDSRC (Z arriba, 1 u = 2,5 cm); para hablar con los clientes se pasa al mundo del juego.
 
-import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, CONFIG_GRANADAS, CATALOGO_ARMAS_SERVIDOR } from "./config.js";
+import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, CONFIG_GRANADAS, CONFIG_BAZOOKA_NEMESIS, CONFIG_SALA, CATALOGO_ARMAS_SERVIDOR } from "./config.js";
 
 // Abrimos el contenedor objeto con los valores fijos de la simulación
 const FISICA_GRANADA = {
@@ -46,6 +46,7 @@ export class GestorGranadas {
   constructor(sala) {
     this.sala = sala;
     this.enVuelo = new Map(); // id de granada → granada
+    this.cohetes = new Map(); // id de cohete Nemesis → cohete
     this.quemados = new Set();   // jugadores activos con quemadura (evita escanear los 32 jugadores cuando está vacío)
     this.congelados = new Set(); // jugadores activos congelados
     this.siguienteId = 1;
@@ -258,6 +259,7 @@ export class GestorGranadas {
     } // Cerramos condicional de granadas en vuelo
     this.actualizarQuemaduras(dt, ahora);
     this.actualizarCongelados(ahora);
+    this.actualizarCohetes(dt, ahora);
   } // Cerramos método actualizar
 
   // Abrimos método: ¿la granada (en el mapa) está rozando a algún zombie vivo?
@@ -502,15 +504,225 @@ export class GestorGranadas {
     } // Cerramos bucle de quemaduras
   } // Cerramos método actualizarQuemaduras
 
+  // === Cohete de la Bazooka del Nemesis (autoridad en el servidor, recarga de 30 s) ===
+
+  // Abrimos método: el Nemesis dispara un cohete desde su bazooka (jugador real o bot)
+  dispararCoheteNemesis(jugador, origenMundo, direccionMundo) {
+    const sala = this.sala;
+    const ahora = Date.now() / 1000;
+    const cfg = CONFIG_BAZOOKA_NEMESIS;
+    if (!jugador || !jugador.alive || jugador.role !== ROLES.NEMESIS || sala.roundState !== "PLAYING") return false;
+    if (this.estaCongelado(jugador, ahora)) return false;
+    if (jugador.bazookaListoEn && ahora < jugador.bazookaListoEn - 0.15) return false;
+
+    const nav = this.navegacion();
+    const ojos = nav.desdeMundo(jugador.x, jugador.y, jugador.z);
+    // Convertimos dirección Three.js (x, y, z) -> GoldSrc (x, -z, y)
+    const dirRaw = [Number(direccionMundo.x), -Number(direccionMundo.z), Number(direccionMundo.y)];
+    const largoDir = Math.hypot(dirRaw[0], dirRaw[1], dirRaw[2]);
+    if (!Number.isFinite(largoDir) || largoDir < 0.01) return false;
+    const dir = [dirRaw[0] / largoDir, dirRaw[1] / largoDir, dirRaw[2] / largoDir];
+
+    // Validamos que el origen esté cerca de los ojos del Nemesis (máx 3.5 m)
+    const pos = (origenMundo && Number.isFinite(origenMundo.x) && Math.hypot(origenMundo.x - jugador.x, origenMundo.y - jugador.y, origenMundo.z - jugador.z) <= 3.5)
+      ? nav.desdeMundo(origenMundo.x, origenMundo.y, origenMundo.z)
+      : [ojos[0] + dir[0] * 18, ojos[1] + dir[1] * 18, ojos[2] + dir[2] * 18 - 6];
+    if (!pos.every(Number.isFinite) || !ojos.every(Number.isFinite)) return false;
+
+    // Separamos el punto de salida si está pegado a una pared para que no explote en la cara
+    const libre = nav.trazarPunto(ojos, pos);
+    const salida = libre.fraccion < 1
+      ? [
+          libre.fin[0] + libre.normal[0] * 2.0,
+          libre.fin[1] + libre.normal[1] * 2.0,
+          libre.fin[2] + libre.normal[2] * 2.0
+        ]
+      : pos;
+
+    jugador.bazookaListoEn = ahora + cfg.recargaSeg;
+    const vel = [dir[0] * cfg.velocidad, dir[1] * cfg.velocidad, dir[2] * cfg.velocidad];
+    const cohete = {
+      id: this.siguienteId++,
+      dueno: jugador,
+      duenoId: jugador.id,
+      pos: [salida[0], salida[1], salida[2]],
+      vel,
+      disparadoEn: ahora,
+      expiraEn: ahora + cfg.vidaMaxSeg
+    };
+    this.cohetes.set(cohete.id, cohete);
+
+    const m = nav.aMundo(cohete.pos);
+    const velMundo = { x: vel[0] * 0.025, y: vel[2] * 0.025, z: -vel[1] * 0.025 };
+    sala.broadcast({
+      type: "rocket_fired",
+      id: cohete.id,
+      ownerId: jugador.id,
+      x: Math.round(m.x * 1000) / 1000,
+      y: Math.round(m.y * 1000) / 1000,
+      z: Math.round(m.z * 1000) / 1000,
+      vx: Math.round(velMundo.x * 100) / 100,
+      vy: Math.round(velMundo.y * 100) / 100,
+      vz: Math.round(velMundo.z * 100) / 100,
+      cooldown: cfg.recargaSeg
+    });
+    console.log(`[BAZOOKA] Nemesis #${jugador.id} disparó cohete #${cohete.id} (próximo en ${cfg.recargaSeg}s)`);
+    return true;
+  } // Cerramos método dispararCoheteNemesis
+
+  // Abrimos método: comprueba si el cohete impactó directamente contra algún Humano vivo
+  tocaHumanoCohete(pos) {
+    const nav = this.navegacion();
+    const r = CONFIG_BAZOOKA_NEMESIS.toqueRadio;
+    for (const p of this.sala.players.values()) {
+      if (!p.alive || !esRolHumano(p.role)) continue;
+      const g = nav.desdeMundo(p.x, p.y, p.z);
+      const altoOjos = p.crouch ? 30 : 53;
+      const piesZ = g[2] - altoOjos;
+      if (pos[2] < piesZ - 8 || pos[2] > piesZ + (p.crouch ? 42 : 76)) continue;
+      if (Math.hypot(pos[0] - g[0], pos[1] - g[1]) <= r) return true;
+    }
+    return false;
+  } // Cerramos método tocaHumanoCohete
+
+  // Abrimos método: avanza todos los cohetes en vuelo en 2 subpasos y detona al chocar con paredes o humanos
+  actualizarCohetes(dt, ahora) {
+    if (this.cohetes.size === 0) return;
+    const nav = this.navegacion();
+    const posiciones = [];
+    const paso = dt / 2;
+
+    for (const cohete of this.cohetes.values()) {
+      if (ahora >= cohete.expiraEn) {
+        this.explotarCohete(cohete);
+        continue;
+      }
+      let choco = false;
+      for (let s = 0; s < 2; s++) {
+        const hasta = [
+          cohete.pos[0] + cohete.vel[0] * paso,
+          cohete.pos[1] + cohete.vel[1] * paso,
+          cohete.pos[2] + cohete.vel[2] * paso
+        ];
+        const tr = nav.trazarPunto(cohete.pos, hasta);
+        if (tr.fraccion < 1 || tr.todoSolido) {
+          cohete.pos[0] = tr.fin[0] + (tr.normal ? tr.normal[0] * 3 : 0);
+          cohete.pos[1] = tr.fin[1] + (tr.normal ? tr.normal[1] * 3 : 0);
+          cohete.pos[2] = tr.fin[2] + (tr.normal ? tr.normal[2] * 3 : 0);
+          choco = true;
+          break;
+        }
+        cohete.pos[0] = hasta[0];
+        cohete.pos[1] = hasta[1];
+        cohete.pos[2] = hasta[2];
+        if (this.tocaHumanoCohete(cohete.pos)) {
+          choco = true;
+          break;
+        }
+      }
+      if (choco) {
+        this.explotarCohete(cohete);
+        continue;
+      }
+      const m = nav.aMundo(cohete.pos);
+      posiciones.push({
+        id: cohete.id,
+        x: Math.round(m.x * 1000) / 1000,
+        y: Math.round(m.y * 1000) / 1000,
+        z: Math.round(m.z * 1000) / 1000
+      });
+    }
+    if (posiciones.length) {
+      this.sala.broadcast({ type: "rocket_pos", list: posiciones });
+    }
+  } // Cerramos método actualizarCohetes
+
+  // Abrimos método: explosión del cohete del Nemesis → daño letal en área a Humanos con línea libre
+  explotarCohete(cohete) {
+    this.cohetes.delete(cohete.id);
+    const sala = this.sala;
+    const nav = this.navegacion();
+    const cfg = CONFIG_BAZOOKA_NEMESIS;
+    const m = nav.aMundo(cohete.pos);
+    const radioMetros = cfg.radioExplosion * 0.025;
+
+    sala.broadcast({
+      type: "rocket_explode",
+      id: cohete.id,
+      ownerId: cohete.duenoId,
+      x: Math.round(m.x * 1000) / 1000,
+      y: Math.round(m.y * 1000) / 1000,
+      z: Math.round(m.z * 1000) / 1000,
+      radius: radioMetros
+    });
+
+    if (sala.roundState !== "PLAYING") return;
+
+    const sockAtacante = cohete.dueno ? this.socketDe(cohete.dueno) : null;
+    const atacante = (cohete.dueno && sockAtacante) ? cohete.dueno : null;
+    let huboMuerte = false;
+
+    for (const victima of sala.players.values()) {
+      if (!victima.alive || !esRolHumano(victima.role)) continue;
+      const ojosV = nav.desdeMundo(victima.x, victima.y, victima.z);
+      const pechoV = [ojosV[0], ojosV[1], ojosV[2] - (victima.crouch ? 12 : 20)];
+      const dist = Math.hypot(pechoV[0] - cohete.pos[0], pechoV[1] - cohete.pos[1], pechoV[2] - cohete.pos[2]);
+      if (dist > cfg.radioExplosion) continue;
+      if (!nav.seVen(cohete.pos, ojosV) && !nav.seVen(cohete.pos, pechoV)) continue;
+
+      const factor = Math.max(0, 1 - dist / cfg.radioExplosion);
+      const danio = Math.round(cfg.danioMinBorde + (cfg.danioDirecto - cfg.danioMinBorde) * factor);
+      victima.hp = Math.max(0, victima.hp - danio);
+
+      if (victima.hp <= 0) {
+        victima.alive = false;
+        victima.respawnAt = 0;
+        huboMuerte = true;
+        sala.broadcast({
+          type: "player_kill",
+          id: victima.id,
+          killerId: cohete.duenoId,
+          weapon: "bazooka_nemesis",
+          isHeadshot: false,
+          willRespawn: false,
+          respawnIn: 0
+        });
+        if (atacante && sockAtacante) {
+          sala.otorgarRecompensa(sockAtacante, atacante, CONFIG_SALA.apKillBonus, "HUMANO ELIMINADO (BAZOOKA)");
+        }
+        console.log(`[BAZOOKA KILL] Nemesis #${cohete.duenoId} voló a #${victima.id} (${danio} dmg, dist ${(dist * 0.025).toFixed(1)}m)`);
+      } else {
+        const dx = victima.x - m.x, dy = victima.y - m.y, dz = victima.z - m.z;
+        const ld = Math.hypot(dx, dy, dz) || 1;
+        sala.broadcast({
+          type: "damage",
+          attackerId: cohete.duenoId,
+          targetId: victima.id,
+          weapon: "bazooka_nemesis",
+          hp: victima.hp,
+          dmg: danio,
+          isHeadshot: false,
+          dx: dx / ld,
+          dy: dy / ld,
+          dz: dz / ld
+        });
+      }
+    }
+    if (huboMuerte) sala.verificarFinDeRonda();
+  } // Cerramos método explotarCohete
+
   // Abrimos método: entre rondas no queda nada en vuelo ni prendido
   limpiar() {
     this.enVuelo.clear();
+    this.cohetes.clear();
     this.quemados.clear();
     this.congelados.clear();
     this.acumuladoQuemadura = 0;
-    // Abrimos bucle: nadie queda prendido fuego ni congelado (avisamos unfreeze si estaba congelado)
+    // Abrimos bucle: nadie queda prendido fuego, congelado ni con bazooka en enfriamiento
     for (const p of this.sala.players.values()) {
       p.quemadura = null;
+      p.bazookaListoEn = 0;
+      p.bazookaActiva = false;
       if (p.congelado) {
         p.congelado = null;
         this.sala.broadcast({ type: "unfreeze", id: p.id });

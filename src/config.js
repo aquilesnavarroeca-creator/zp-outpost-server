@@ -41,7 +41,8 @@ import {
   crearLoadoutInicial,
   obtenerArmaActivaDeLoadout,
   CONFIG_MUNICION,
-  CONFIG_GRANADAS
+  CONFIG_GRANADAS,
+  CONFIG_BAZOOKA_NEMESIS
 } from "../public/compartido/reglas.js";
 
 // Reexportamos todo para que el resto del servidor siga importando desde ./config.js
@@ -60,7 +61,8 @@ export {
   crearLoadoutInicial,
   obtenerArmaActivaDeLoadout,
   CONFIG_MUNICION,
-  CONFIG_GRANADAS
+  CONFIG_GRANADAS,
+  CONFIG_BAZOOKA_NEMESIS
 };
 
 // Alias con los nombres que ya usaba el servidor (apuntan a los mismos objetos compartidos)

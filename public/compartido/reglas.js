@@ -283,9 +283,21 @@ export const CONFIG_GRANADAS = {
 //   "normal"   ... se gastan balas y reserva (comportamiento clásico)
 //   "reserva"  ... la reserva es infinita: hay que recargar, pero nunca te quedás sin balas
 //   "cargador" ... el cargador nunca baja: se dispara sin parar y no hace falta recargar
+// Modo de munición ("normal", "reserva" o "cargador")
 export const CONFIG_MUNICION = {
   modo: "reserva"
 }; // Cerramos el contenedor objeto CONFIG_MUNICION
+
+// Configuración de la Bazooka exclusiva del Nemesis (cohete explosivo con recarga de 30 segundos)
+export const CONFIG_BAZOOKA_NEMESIS = {
+  recargaSeg: 30,       // Tiempo de recarga entre disparos (segundos)
+  velocidad: 720,       // Velocidad del cohete en unidades GoldSrc/s (720 u/s = 18 m/s)
+  radioExplosion: 200,  // Radio de explosión en unidades GoldSrc (200 u = 5,0 m)
+  danioDirecto: 250,    // Daño letal en el centro del impacto (mata al instante a un Humano)
+  danioMinBorde: 65,    // Daño en el borde exterior del radio de explosión
+  vidaMaxSeg: 6.0,      // Tope de vuelo en cielo abierto
+  toqueRadio: 28        // Radio de colisión directa contra humanos (unidades GoldSrc)
+}; // Cerramos el contenedor objeto CONFIG_BAZOOKA_NEMESIS
 
 // === FIN: Catálogo de armas ===
 

@@ -177,6 +177,8 @@ export class ZombieRoom extends DurableObject {
     player.alive = nuevoRol !== ROLES.SPECTATOR;
     player.crouch = false;
     player.respawnAt = 0;
+    player.bazookaListoEn = 0;
+    player.bazookaActiva = false;
     // Los Humanos arrancan con la linterna prendida (igual que el cliente); el resto la tiene apagada
     player.flashlight = esRolHumano(nuevoRol);
     // Al cambiar de rol se apaga cualquier fuego y se derrite el hielo; los Humanos reciben sus granadas y el resto
@@ -1476,6 +1478,23 @@ export class ZombieRoom extends DurableObject {
           this.granadas.lanzar(player, typeof msg.weapon === "string" ? msg.weapon : player.weapon, origen, direccion);
           return;
         } // Cerramos condicional 'grenade_throw'
+
+        // Abrimos condicional 'nemesis_bazooka_mode': el Nemesis equipa o guarda su bazooka (sincroniza modelo P)
+        if (msg.type === "nemesis_bazooka_mode") {
+          if (player.role === ROLES.NEMESIS && player.alive) {
+            player.bazookaActiva = Boolean(msg.equipped);
+            this.broadcast({ type: "nemesis_bazooka_mode", id: player.id, equipped: player.bazookaActiva }, server);
+          }
+          return;
+        } // Cerramos condicional 'nemesis_bazooka_mode'
+
+        // Abrimos condicional 'nemesis_rocket': el Nemesis dispara un cohete explosivo (recarga de 30s en servidor)
+        if (msg.type === "nemesis_rocket") {
+          const origen = { x: Number(msg.x), y: Number(msg.y), z: Number(msg.z) };
+          const direccion = { x: Number(msg.dx), y: Number(msg.dy), z: Number(msg.dz) };
+          this.granadas.dispararCoheteNemesis(player, origen, direccion);
+          return;
+        } // Cerramos condicional 'nemesis_rocket'
 
         // Abrimos condicional 'weapon_fire': encola el disparo visual para enviarlo agrupado en el tick de 50 ms
         if (msg.type === "weapon_fire") {

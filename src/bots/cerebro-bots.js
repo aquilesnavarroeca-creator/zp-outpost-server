@@ -2009,6 +2009,35 @@ export class GestorBotsZP {
       }
       // Zarpazo (B2): de frente (cono de 60°) y con línea libre. Solo calculamos trigonometría si está en rango y listo
       const p = cerebro.player;
+      // Bazooka del Nemesis bot: si tiene línea libre a un humano a media/larga distancia y pasó la recarga de 30s, dispara cohete!
+      if (esNemesis && !this.sala.granadas.estaCongelado(p, ahora)) {
+        if (cerebro.bazookaGuardarEn && ahora >= cerebro.bazookaGuardarEn) {
+          cerebro.bazookaGuardarEn = 0;
+          if (p.bazookaActiva) {
+            p.bazookaActiva = false;
+            this.sala.broadcast({ type: "nemesis_bazooka_mode", id: p.id, equipped: false }, socketFalso);
+          }
+        }
+        const ojosNem = [yo[0], yo[1], yo[2] + (cerebro.est.agachadoReal ? OJOS_AGACHADO : OJOS_PARADO)];
+        const blancoNem = [presa.o[0], presa.o[1], presa.o[2] + 18];
+        if (cerebro.bazookaApuntandoHasta) {
+          if (ahora >= cerebro.bazookaApuntandoHasta) {
+            cerebro.bazookaApuntandoHasta = 0;
+            if (nav.seVen(ojosNem, blancoNem) && horizontal >= 140) {
+              const dx = blancoNem[0] - ojosNem[0], dy = blancoNem[1] - ojosNem[1], dz = blancoNem[2] - ojosNem[2];
+              const l = Math.hypot(dx, dy, dz) || 1;
+              const origM = nav.aMundo(ojosNem);
+              const dirM = { x: dx / l, y: dz / l, z: -dy / l };
+              this.sala.granadas.dispararCoheteNemesis(p, origM, dirM);
+            }
+            cerebro.bazookaGuardarEn = ahora + 0.65;
+          }
+        } else if ((!p.bazookaListoEn || ahora >= p.bazookaListoEn) && horizontal >= 200 && horizontal <= 1500 && nav.seVen(ojosNem, blancoNem)) {
+          p.bazookaActiva = true;
+          this.sala.broadcast({ type: "nemesis_bazooka_mode", id: p.id, equipped: true }, socketFalso);
+          cerebro.bazookaApuntandoHasta = ahora + 0.45; // Breve aviso visual con el modelo P en el hombro antes de disparar
+        }
+      }
       if (horizontal < AJUSTES_BOTS.alcanceGarra && Math.abs(difAltura) < 56 && ahora >= cerebro.proximaGarra
         && !this.sala.granadas.estaCongelado(p, ahora)
         && (((presa.o[0] - yo[0]) * (-Math.sin(p.yaw)) + (presa.o[1] - yo[1]) * Math.cos(p.yaw)) / (horizontal || 1) >= COS_MITAD_GARRA)
