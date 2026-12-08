@@ -533,6 +533,9 @@ export class GestorBotsZP {
       cerebro.empujadoHasta = ahoraEmpuje + 0.1;
       if (!cerebro.empujado) cerebro.empujeDesde = ahoraEmpuje;
       cerebro.empujado = true;
+    } else {
+      // Marcamos que lo balearon en pleno salto para no culpar ni penalizar el tramo de la red
+      cerebro.tramoFisico.empujado = true;
     }
     // El mundo del juego usa z = -y del mapa
     cerebro.est.vel[0] += (dx / largo) * fuerza;
@@ -829,9 +832,18 @@ export class GestorBotsZP {
       return visibles.slice().sort((x, y) => Math.hypot(x.o[0] - a[0], x.o[1] - a[1]) - Math.hypot(y.o[0] - a[0], y.o[1] - a[1]))[0];
     }
     if (!esRolZombie(p.role)) return visibles[0];
-    // Zombies que ya no pueden llegar a alguien lo dejan de lado un rato (si hay otro)
+    // Zombies que ya no pueden llegar a alguien lo dejan de lado un rato si hay otro humano vivo en el mapa
     let lista = visibles.filter((v) => !((cerebro.prohibidos.get(v.jugador.id) || 0) > ahora));
-    if (!lista.length) lista = visibles;
+    if (!lista.length) {
+      // Si solo ve humanos prohibidos pero existen otros humanos vivos alcanzables en el mapa, suelta la vista y usa el olfato
+      let hayOtroHumano = false;
+      for (const otro of this.sala.players.values()) {
+        if (!otro.alive || !esRolHumano(otro.role)) continue;
+        if (!((cerebro.prohibidos.get(otro.id) || 0) > ahora)) { hayOtroHumano = true; break; }
+      }
+      if (hayOtroHumano) return null;
+      lista = visibles;
+    }
     const humanosCerca = (v) => todos.filter((t) => t !== v && Math.hypot(t.o[0] - v.o[0], t.o[1] - v.o[1]) < 300).length;
     // D: Nemesis. Mientras haya humanos sueltos, primero ellos (barrido del patio y las alturas); cuando están todos
     // en bunkers, el bunker con menos defensores
@@ -1927,22 +1939,34 @@ export class GestorBotsZP {
       cerebro.brincar = saltarin > 0 && horizontal < AJUSTES_BOTS.distanciaSaltos && horizontal > AJUSTES_BOTS.alcanceGarra + 20;
       // Fila: si el de adelante es otro zombie y no avanza, cada uno reacciona distinto
       if (this.manejarFila(cerebro, ahora)) return;
-      // Sin avanzar hace rato (el camino terminó y no lo alcanza): prueba llegar por otro lado
+      // Sin avanzar hace rato fuera de rango de garra 3D (aunque esté justo debajo en horizontal): prueba otra ruta o cambia de objetivo
       // (congelado por una granada de hielo no cuenta: está quieto a la fuerza)
-      if (horizontal > AJUSTES_BOTS.alcanceGarra + 8 && !cerebro.tramoFisico && !this.sala.granadas.estaCongelado(p)) {
-        const movido = Math.hypot(yo[0] - (cerebro.posFrenado || yo)[0], yo[1] - (cerebro.posFrenado || yo)[1]);
+      const enRangoGarra = horizontal < AJUSTES_BOTS.alcanceGarra + 8 && Math.abs(difAltura) < 56;
+      if (!enRangoGarra && !cerebro.tramoFisico && !this.sala.granadas.estaCongelado(p)) {
+        const movido = Math.hypot(yo[0] - (cerebro.posFrenado || yo)[0], yo[1] - (cerebro.posFrenado || yo)[1], yo[2] - (cerebro.posFrenado || yo)[2]);
         if (!cerebro.posFrenado || movido > 24) { cerebro.posFrenado = yo.slice(); cerebro.frenadoDesde = ahora; }
-        else if (ahora - cerebro.frenadoDesde > 3 && !(cerebro.filaSeg > 0)) {
+        else if (ahora - cerebro.frenadoDesde > 2.8 && !(cerebro.filaSeg > 0)) {
           this.alTrabarse(cerebro, this.nodoActual(cerebro));
-          if (cerebro.destinoActual >= 0) (cerebro.trabas ||= new Map()).set(cerebro.destinoActual, ahora + 8);
-          // Los que tienen experiencia cambian de objetivo si a este no le pueden llegar
-          if (perfil.cambiaObjetivo) { cerebro.prohibidos.set(presa.jugador.id, ahora + 8); this.anotar(cerebro, "cambiosDeObjetivo"); }
+          if (cerebro.destinoActual >= 0) (cerebro.trabas ||= new Map()).set(cerebro.destinoActual, ahora + 5);
+          // Si hay otros humanos vivos, incluso un novato evita quedarse mirando para siempre a alguien al que no llega
+          let otrosVivos = 0;
+          for (const j of this.sala.players.values()) if (j.alive && esRolHumano(j.role) && j.id !== presa.jugador.id) otrosVivos++;
+          if (otrosVivos > 0) {
+            cerebro.prohibidos.set(presa.jugador.id, ahora + (perfil.cambiaObjetivo ? 10 : 6));
+            cerebro.rastroId = null;
+            cerebro.objetivo = null;
+            this.anotar(cerebro, "cambiosDeObjetivo");
+          } else if (cerebro.trabas) {
+            // Es el último humano (o único objetivo): limpiamos trabas viejas para que insistan subiendo sin rendirse
+            cerebro.trabas.clear();
+          }
           cerebro.frenadoDesde = ahora;
         }
       } else cerebro.posFrenado = null;
       if (!cerebro.directo && !cerebro.tramoFisico && (ahora >= cerebro.repensarEn || (cerebro.camino.length === 0 && !this.tieneRutaPendiente(cerebro)))) {
-        // De lejos no van todos al mismo punto: cada uno apunta a un lugar cercano distinto
-        const dispersion = horizontal > 450 && !esNemesis ? 140 : 0;
+        // De lejos no van todos al mismo punto en el piso (en alturas/pasarelas angostas evitamos dispersar al vacío)
+        const enAltura = (presa.o[2] - (presa.jugador.crouch ? 18 : 36)) > nav.pisoPrincipal + 24;
+        const dispersion = horizontal > 450 && !esNemesis && !enAltura ? 140 : 0;
         let hacia = [presa.o[0] + azar(-dispersion, dispersion), presa.o[1] + azar(-dispersion, dispersion), presa.o[2]];
         // D: el Nemesis no va derecho a un humano suelto: se corre hacia la entrada de bunker más cercana a él
         // (le corta la ruta de escape)
@@ -2550,13 +2574,15 @@ export class GestorBotsZP {
     }
   } // Cerramos método alTrabarse
 
-  // Abrimos método: ¿hay algún otro jugador a menos de "radio" de ese punto?
-  hayAlguienCerca(cerebro, pos, radio) {
+  // Abrimos método: ¿hay algún otro jugador ocupando realmente esa plataforma/punto? (compara altura de pies para no bloquear bloques elevados desde el piso)
+  hayAlguienCerca(cerebro, pos, radio, piesObjetivo = null, zMax = 72) {
     for (const otro of this.sala.players.values()) {
       if (otro === cerebro.player || !otro.alive || otro.role === ROLES.SPECTATOR) continue;
       const c = this.cerebroDe(otro);
       const o = c ? c.est.origen : this.origenDe(otro);
-      if (Math.hypot(o[0] - pos[0], o[1] - pos[1]) < radio && Math.abs(o[2] - pos[2]) < 72) return true;
+      const piesOtro = c ? this.pies(c) : (o[2] - (otro.crouch ? 18 : 36));
+      const difZ = piesObjetivo !== null ? Math.abs(piesOtro - piesObjetivo) : Math.abs(o[2] - pos[2]);
+      if (Math.hypot(o[0] - pos[0], o[1] - pos[1]) < radio && difZ < zMax) return true;
     }
     return false;
   } // Cerramos método hayAlguienCerca
@@ -2630,6 +2656,11 @@ export class GestorBotsZP {
       if (salto || (caida > 14 && Math.hypot(destino[0] - o[0], destino[1] - o[1]) > 8)) {
         if (movido) break;
         if (salto) {
+          // Si llegó agachado a un bloque y hay espacio, se para antes de esperar turno o despegar (evita quedar trabado agachado)
+          if (est.agachadoReal && nav.col.hayLugar(1, [o[0], o[1], o[2] + 18])) {
+            o[2] += 18;
+            est.agachadoReal = est.agachado = false;
+          }
           // Primero se para en el punto desde donde toma carrera (ahí empieza el salto que se verificó)
           const partida = nav.centroNodo(cerebro.nodoPrevio);
           const carrera = nav.carreraDe(tipo);
@@ -2642,29 +2673,30 @@ export class GestorBotsZP {
           if (falta > 4) {
             const k = Math.min(1, restante / falta);
             const paso = [o[0] + faltaX * k, o[1] + faltaY * k, o[2] + (partida[2] - o[2]) * k];
-            if (!this.pasoLibre(est.agachadoReal ? 3 : 1, o, paso) || this.bloqueaJugador(cerebro, o, paso, est.agachadoReal)) return false;
+            if (!this.pasoLibre(est.agachadoReal ? 3 : 1, o, paso)) return false;
+            // Entre zombies no bloqueamos el breve acomodo al punto de despegue (evita tapón eterno al pie de bloques/escalones)
+            const taponPartida = this.bloqueaJugador(cerebro, o, paso, est.agachadoReal);
+            if (taponPartida && !(esRolZombie(p.role) && esRolZombie(taponPartida.role))) return false;
             o[0] = paso[0]; o[1] = paso[1]; o[2] = paso[2];
             cerebro.ultimoMov = 'partida';
             movido = true; mirarA = destino;
             break;
           }
-          // Si hay alguien vivo donde va a caer (o ya está saltando hacia ahí), espera su turno
+          // Si hay alguien vivo parado EN LA MISMA ALTURA del destino (no abajo en el piso), espera su turno
           const reservado = this.reservas.get(sig);
           if (reservado && (!reservado.player.alive || !reservado.tramoFisico)) this.reservas.delete(sig);
-          const ocupado = (reservado && reservado !== cerebro && reservado.player.alive && reservado.tramoFisico) || this.hayAlguienCerca(cerebro, nav.centroNodo(sig), 44);
+          const ocupado = (reservado && reservado !== cerebro && reservado.player.alive && reservado.tramoFisico)
+            || this.hayAlguienCerca(cerebro, nav.centroNodo(sig), 32, piesDestino, 28);
           if (ocupado) {
             cerebro.bloqueadoSeg = (cerebro.bloqueadoSeg || 0) + dt;
-            if (cerebro.bloqueadoSeg > azar(1.5, 3)) this.alTrabarse(cerebro, sig);
+            const esSubida = piesDestino > this.pies(cerebro) + 18;
+            if (!esSubida && cerebro.bloqueadoSeg > azar(1.5, 3)) this.alTrabarse(cerebro, sig);
+            else if (esSubida && cerebro.bloqueadoSeg > 4) cerebro.bloqueadoSeg = 0;
             mirarA = destino;
             break;
           }
-          if (!cerebro.saltoListoEn) cerebro.saltoListoEn = ahora + azar(0.02, 0.4) * perfil.duda;
+          if (!cerebro.saltoListoEn) cerebro.saltoListoEn = ahora + azar(0.02, 0.35) * perfil.duda;
           if (ahora < cerebro.saltoListoEn) { mirarA = destino; break; }
-          // Si llegó agachado al borde del salto y hay espacio, se para antes de despegar (igual que en la red)
-          if (est.agachadoReal && nav.col.hayLugar(1, [o[0], o[1], o[2] + 18])) {
-            o[2] += 18;
-            est.agachadoReal = est.agachado = false;
-          }
         }
         cerebro.saltoListoEn = 0;
         this.empezarTramoFisico(cerebro, sig, salto, tipo);
@@ -2676,8 +2708,9 @@ export class GestorBotsZP {
       if (!agachado && est.agachadoReal) { o[2] += 18; cerebro.ultimoMov = 'pararse'; }
       est.agachadoReal = est.agachado = agachado;
       const casco = agachado ? 3 : 1;
-      // Carril propio: en el piso cada uno se corre un poco del centro del camino
-      if (!agachado && piesDestino <= nav.pisoPrincipal + 8 && cerebro.camino.length > 1) {
+      // Carril propio: en el piso cada uno se corre un poco del centro (salvo justo antes de un salto, para llegar derecho al despegue)
+      const proximoEsSalto = cerebro.camino.length > 1 && nav.esSalto(nav.tipoTramo(sig, cerebro.camino[1]));
+      if (!agachado && !proximoEsSalto && piesDestino <= nav.pisoPrincipal + 8 && cerebro.camino.length > 1) {
         const dx0 = destino[0] - o[0], dy0 = destino[1] - o[1], l0 = Math.hypot(dx0, dy0) || 1;
         // B5: el zigzag no puede ser más ancho que el lugar libre a los costados (en pasillos de menos de 48 u, nada)
         const libre = zig ? this.anchoLibre(sig, dx0 / l0, dy0 / l0) : null;
@@ -2813,8 +2846,12 @@ export class GestorBotsZP {
     }
     const h = Math.hypot(b[0] - o[0], b[1] - o[1]);
     const pies = this.pies(cerebro);
-    // Abrimos condicional: llegó
-    if (est.enSuelo && (tf.despego || !tf.salto) && h < 14 && Math.abs(pies - b[2]) < 12) {
+    // Abrimos condicional: llegó (tolerancia de 24 u para no marcar como falla aterrizajes válidos en bordes de bloques)
+    if (est.enSuelo && (tf.despego || !tf.salto) && h < 24 && Math.abs(pies - b[2]) < 14) {
+      if (!nav.esAgachado(tf.nodo) && est.agachadoReal && nav.col.hayLugar(1, [o[0], o[1], o[2] + 18])) {
+        o[2] += 18;
+        est.agachadoReal = est.agachado = false;
+      }
       cerebro.nodoPrevio = tf.nodo;
       if (cerebro.camino[0] === tf.nodo) cerebro.camino.shift();
       cerebro.tramoFisico = null;
@@ -2822,10 +2859,9 @@ export class GestorBotsZP {
       est.vel[0] = est.vel[1] = 0;
     } else if (tf.t > 2.2 || (est.enSuelo && tf.t > 0.25 && pies < b[2] - 24 && (tf.despego || !tf.salto))) {
       // No llegó (se cayó o quedó corto): vuelve a pensar el camino desde donde quedó
-      if (tf.salto) console.log(`[BOT] ${p.name} erró un salto${tf.falla ? '' : tf.choco ? ' (se chocó)' : ' (salto difícil)'}`);
-      // Falló sin querer, sin chocarse con nadie y con la física normal (el Nemesis salta distinto, no cuenta):
-      // anotamos el tramo. Si fallan 3 bots distintos, el salto se deja de usar por 60 s (después se vuelve a probar)
-      if (tf.salto && !tf.falla && !tf.choco && tf.desde >= 0 && p.role !== ROLES.NEMESIS) {
+      if (tf.salto) console.log(`[BOT] ${p.name} erró un salto${tf.falla ? '' : tf.choco ? ' (se chocó)' : tf.empujado ? ' (baleado)' : ' (salto difícil)'}`);
+      // Solo anotamos el tramo si falló en condiciones limpias (sin disparos, sin lentitud de fuego/hielo, sin choques ni Nemesis)
+      if (tf.salto && !tf.falla && !tf.choco && !tf.empujado && !congelado && lentitud >= 0.99 && tf.desde >= 0 && p.role !== ROLES.NEMESIS) {
         const ahoraFalla = Date.now() / 1000;
         const clave = tf.desde * 65536 + tf.nodo;
         let registro = this.fallasTramo.get(clave);

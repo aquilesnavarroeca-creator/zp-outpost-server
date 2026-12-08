@@ -301,8 +301,10 @@ export function crearNavegacionBots(datosMapa) {
     for (let i = cx - r; i <= cx + r; i++) {
       for (let j = cy - r; j <= cy + r; j++) {
         for (const n of grilla.get(`${i},${j}`) || []) {
+          const dz = Math.abs(pos[n * 3 + 2] - z);
+          if (dz > alto) continue;
           const d = Math.hypot(pos[n * 3] - x, pos[n * 3 + 1] - y);
-          if (d <= radio && Math.abs(pos[n * 3 + 2] - z) <= alto) lista.push([n, d]);
+          if (d <= radio) lista.push([n, d + dz * 2.5]);
         }
       }
     }
@@ -455,8 +457,9 @@ export function crearNavegacionBots(datosMapa) {
       for (let k = offsets[n]; k < offsets[n + 1]; k++) {
         const v = destinos[k];
         if (genCerrado[v] === gen) continue;
-        if (tramoProhibido(opciones, n, v)) continue;
         let costo = costoTramo(n, v, k);
+        // Un salto que falló varias veces se penaliza fuerte en vez de cortarse del todo (así nunca pierden el único acceso)
+        if (tramoProhibido(opciones, n, v)) costo += 2500;
         if (ruido) costo += costo * ruido * ((Math.imul(v + 1, 2654435761) ^ semilla) >>> 0) / 4294967296;
         if (evitar && evitar.has(v)) costo += 70;
         if (prohibir && prohibir.has(v)) costo += 600;
@@ -561,8 +564,9 @@ export function crearNavegacionBots(datosMapa) {
       for (let i = entradasOffsets[v]; i < entradasOffsets[v + 1]; i++) {
         const n = entradasOrigen[i];
         if (cerrado[n]) continue;
-        if (tramoProhibido(opciones, n, v)) continue;
-        const nd = dist[v] + costoTramo(n, v, entradasTramo[i]);
+        let paso = costoTramo(n, v, entradasTramo[i]);
+        if (tramoProhibido(opciones, n, v)) paso += 2500;
+        const nd = dist[v] + paso;
         if (nd < dist[n]) { dist[n] = nd; siguiente[n] = v; monticulo.empujar(n, nd); }
       } // Cerramos bucle de entradas
     } // Cerramos bucle de Dijkstra
