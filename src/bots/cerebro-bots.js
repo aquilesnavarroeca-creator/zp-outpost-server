@@ -11,9 +11,12 @@ import { DATOS_MAPA_ZM_OUTPOST } from "./mapa-zm_outpost.js";
 // === INICIO: Ajustes de los bots ===
 // Abrimos el contenedor objeto AJUSTES_BOTS (podés tocar estos valores para hacerlos más fáciles o difíciles)
 export const AJUSTES_BOTS = {
-  nombres: ["[BOT] Carroña", "[BOT] Fénix", "[BOT] Rastrojo", "[BOT] Vigía", "[BOT] Ceniza", "[BOT] Tifón", "[BOT] Cuervo", "[BOT] Óxido",
-    "[BOT] Brasa", "[BOT] Niebla", "[BOT] Garra", "[BOT] Plomo", "[BOT] Sombra", "[BOT] Hiena", "[BOT] Escarcha", "[BOT] Lobo",
-    "[BOT] Ámbar", "[BOT] Tizón", "[BOT] Polilla", "[BOT] Granito", "[BOT] Chacal", "[BOT] Marea"],
+  nombres: [
+    "Matias_CS", "Nacho99", "Fede.arg", "Santi_ok", "Lucho_zp", "Nico_AWP", "Tomi_LP", "Valen2003",
+    "Emi_hs", "Braian_16", "Agus_mza", "Ramiro_cba", "Kevin.exe", "Juli_pro", "Mauri_ros", "Lean_gg",
+    "Dami_98", "Fran_xd", "Gabo_cs", "Pato_16", "Sofi_ok", "Mica_zp", "Bauti_arg", "Tadeo97",
+    "Chino_hs", "Tincho_LP", "Colo_2005", "Pela_cs", "Alan_ok", "Lucas_99", "Mati.gg", "Joaco_zp"
+  ],
   // --- Percepción (todos)
   campoVisionGrados: 110,     // lo que ven sin girar la cabeza
   oidoCerca: 160,             // a esta distancia te notan aunque estés de espaldas (pasos)
@@ -272,13 +275,20 @@ export class GestorBotsZP {
 
   // Abrimos método que agrega bots hasta llegar a "cantidad"
   asegurarBots(cantidad, crearJugador) {
-    // Abrimos bucle de creación
+    // Abrimos bucle de creación (elegimos nicks libres al azar para que parezcan jugadores reales)
     while (this.bots.size < cantidad) {
-      const nombre = AJUSTES_BOTS.nombres[this.bots.size % AJUSTES_BOTS.nombres.length];
+      const usados = new Set();
+      for (const pExist of this.sala.players.values()) {
+        if (pExist && pExist.name) usados.add(pExist.name);
+      }
+      const libres = AJUSTES_BOTS.nombres.filter((n) => !usados.has(n));
+      const pool = libres.length > 0 ? libres : AJUSTES_BOTS.nombres;
+      const nombre = pool[Math.floor(Math.random() * pool.length)];
       const socketFalso = { esBot: true, send() {}, close() {} };
       const player = crearJugador(socketFalso);
       player.bot = true;
       player.name = nombre;
+      player.botPingBase = 24 + Math.floor(Math.random() * 45);
       const clase = this.siguienteClase();
       const cerebro = {
         player, perfil: crearPerfil(clase),

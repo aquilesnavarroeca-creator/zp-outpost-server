@@ -677,6 +677,8 @@ export class GestorGranadas {
       if (victima.hp <= 0) {
         victima.alive = false;
         victima.respawnAt = 0;
+        victima.deaths = (victima.deaths || 0) + 1;
+        if (atacante) atacante.kills = (atacante.kills || 0) + 1;
         huboMuerte = true;
         sala.broadcast({
           type: "player_kill",

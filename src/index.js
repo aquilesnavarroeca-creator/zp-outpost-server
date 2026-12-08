@@ -50,6 +50,8 @@ export class ZombieRoom extends DurableObject {
     this.roundMode = CONFIG_MODOS.infection.id;
     this.forcedNextMode = null;
     this.roundTimer = 0;
+    this.roundNumber = 0;
+    this.roundScore = { humans: 0, zombies: 0 };
     this.loopId = null;
     this.snapshotLoopId = null;
     // Bots del servidor (aparecen cuando entra el primer jugador real y se van cuando se va el último)
@@ -579,7 +581,12 @@ export class ZombieRoom extends DurableObject {
     this.roundMode = CONFIG_MODOS.infection.id;
     this.roundState = "WAITING";
     this.roundTimer = 0;
-    if (this.players.size === 0) this.nextId = 1;
+    if (this.players.size === 0) {
+      this.nextId = 1;
+      this.roundNumber = 0;
+      this.roundScore.humans = 0;
+      this.roundScore.zombies = 0;
+    }
   } // Cerramos el método detenerRelojSala
 
   // Abrimos el método que avanza el estado de la ronda cada segundo
@@ -719,6 +726,7 @@ export class ZombieRoom extends DurableObject {
 
     this.roundMode = modoElegido.id;
     this.roundState = "PLAYING";
+    this.roundNumber++;
     this.roundTimer = CONFIG_SALA.roundSeconds;
 
     const modoCfg = obtenerConfigModo(this.roundMode);
@@ -804,6 +812,8 @@ export class ZombieRoom extends DurableObject {
   finalizarRonda(ganador, motivo) {
     this.roundState = "ROUND_END";
     this.roundTimer = CONFIG_SALA.roundEndPauseSeconds;
+    if (ganador === "HUMANS") this.roundScore.humans++;
+    else if (ganador === "ZOMBIES") this.roundScore.zombies++;
 
     // Limpiamos respawns pendientes para que nadie reviva durante la pausa de fin de ronda
     for (const p of this.players.values()) {
@@ -870,6 +880,10 @@ export class ZombieRoom extends DurableObject {
       level: 1,
       xp: 0,
       ammoPacks: 0,
+      kills: 0,
+      deaths: 0,
+      infections: 0,
+      pingMs: 0,
       comboDamage: 0,
       comboHits: 0,
       comboEndTime: 0
@@ -982,6 +996,8 @@ export class ZombieRoom extends DurableObject {
     if (victima.hp <= 0) {
       victima.alive = false;
       victima.quemadura = null;
+      victima.deaths = (victima.deaths || 0) + 1;
+      if (atacante) atacante.kills = (atacante.kills || 0) + 1;
 
       const modoCfg = obtenerConfigModo(this.roundMode);
       const puedeRevivir = modoCfg.respawnZombies
@@ -1075,6 +1091,9 @@ export class ZombieRoom extends DurableObject {
           this.bots.registrarBunkerCaido(victima);
         } // Cerramos condicional de aviso de bunker caído
         this.aplicarRolJugador(victima, ROLES.ZOMBIE, { isFirstZombie: false });
+        player.kills = (player.kills || 0) + 1;
+        player.infections = (player.infections || 0) + 1;
+        victima.deaths = (victima.deaths || 0) + 1;
 
         // Abrimos el contenedor objeto paqueteContagio
         const paqueteContagio = {
@@ -1103,6 +1122,8 @@ export class ZombieRoom extends DurableObject {
         if (victima.hp <= 0) {
           victima.alive = false;
           victima.respawnAt = 0;
+          victima.deaths = (victima.deaths || 0) + 1;
+          player.kills = (player.kills || 0) + 1;
           // Abrimos el contenedor objeto paqueteBajaGarra
           const paqueteBajaGarra = {
             type: "player_kill",
@@ -1246,6 +1267,47 @@ export class ZombieRoom extends DurableObject {
           this.enviarASocket(server, respuestaPong);
           return;
         } // Cerramos condicional 'ping'
+
+        // Abrimos condicional 'scoreboard_req': envía la tabla de puntuaciones (tecla TAB) solo al jugador que la pidió
+        if (msg.type === "scoreboard_req") {
+          if (typeof msg.pingMs === "number" && Number.isFinite(msg.pingMs) && msg.pingMs >= 0) {
+            player.pingMs = Math.min(999, Math.round(msg.pingMs));
+          }
+          const listaTabla = [];
+          for (const p of this.players.values()) {
+            const pingVal = p.bot
+              ? Math.max(12, Math.round((p.botPingBase || 38) + (Math.random() * 6 - 3)))
+              : (p.pingMs || 0);
+            listaTabla.push({
+              id: p.id,
+              name: p.name || null,
+              role: p.role,
+              alive: Boolean(p.alive),
+              level: p.level || 1,
+              kills: p.kills || 0,
+              deaths: p.deaths || 0,
+              infections: p.infections || 0,
+              ammoPacks: p.ammoPacks || 0,
+              hp: Math.max(0, Math.round(p.hp || 0)),
+              maxHp: Math.max(1, Math.round((p.stats && p.stats.maxHp) || p.hp || 100)),
+              zombieClass: p.zombieClass || null,
+              humanClass: p.humanClass || null,
+              ping: pingVal
+            });
+          }
+          this.enviarASocket(server, {
+            type: "scoreboard",
+            map: "zm_outpost",
+            maxPlayers: CONFIG_SALA.maxPlayers,
+            mode: this.roundMode,
+            state: this.roundState,
+            roundNumber: this.roundNumber,
+            roundScore: this.roundScore,
+            seconds: this.roundTimer,
+            players: listaTabla
+          });
+          return;
+        } // Cerramos condicional 'scoreboard_req'
 
         // Abrimos condicional 'force_mode': permite forzar Nemesis o Infección en la próxima ronda (pruebas)
         if (msg.type === "force_mode") {
