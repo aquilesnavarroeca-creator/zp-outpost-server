@@ -386,10 +386,14 @@ export function crearNavegacionBots(datosMapa) {
     return mejor;
   } // Cerramos función nodoCercano
 
+  // Buffers reutilizables para nodosCerca (evita alocar miles de tuplas [n, d] en pánico/cobertura/escuadrones)
+  const _nearIds = new Int32Array(cantidad);
+  const _nearDist = new Float32Array(cantidad);
+
   // Los puntos guardan la altura de los pies; centroNodo da el origen del casco (parado 36, agachado 18)
   // Abrimos función: puntos de la red a menos de "radio" (horizontal) y "alto" (vertical) de una posición de pies
-  function nodosCerca(x, y, z, radio, alto = 60) {
-    const lista = [];
+  function nodosCerca(x, y, z, radio, alto = 60, ordenar = true) {
+    let total = 0;
     const radioSq = radio * radio;
     const r = Math.ceil(radio / CELDA);
     const cx = Math.floor(x / CELDA), cy = Math.floor(y / CELDA);
@@ -406,12 +410,17 @@ export function crearNavegacionBots(datosMapa) {
           if (dz > alto) continue;
           const dx = pos[n * 3] - x, dy = pos[n * 3 + 1] - y;
           const d2 = dx * dx + dy * dy;
-          if (d2 <= radioSq) lista.push([n, Math.sqrt(d2) + dz * 2.5]);
+          if (d2 <= radioSq) {
+            _nearIds[total] = n;
+            if (ordenar) _nearDist[n] = Math.sqrt(d2) + dz * 2.5;
+            total++;
+          }
         }
       }
     }
-    lista.sort((p, q) => p[1] - q[1]);
-    for (let i = 0; i < lista.length; i++) lista[i] = lista[i][0];
+    const lista = new Array(total);
+    for (let i = 0; i < total; i++) lista[i] = _nearIds[i];
+    if (ordenar && total > 1) lista.sort((a, b) => _nearDist[a] - _nearDist[b]);
     return lista;
   } // Cerramos función nodosCerca
 

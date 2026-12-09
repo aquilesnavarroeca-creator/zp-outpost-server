@@ -199,7 +199,8 @@ function crearColisionBsp(datos) {
     const trScratch = { fraccion: 1, fin: [0, 0, 0], normal: [0, 0, 0], todoSolido: true, empiezaSolido: false };
 
     // Abrimos función pública: mueve la caja del casco de "a" a "b" y devuelve dónde choca primero
-    function trazar(indiceCasco, a, b) {
+    // Parámetro opcional "out" reutilizable para cero alocaciones en bucles calientes
+    function trazar(indiceCasco, a, b, out = null) {
         const ax = a[0], ay = a[1], az = a[2];
         const bx = b[0], by = b[1], bz = b[2];
         const padXY = indiceCasco === 0 ? 2 : (indiceCasco === 2 ? 36 : 18);
@@ -208,8 +209,18 @@ function crearColisionBsp(datos) {
         const segMinY = (ay < by ? ay : by) - padXY, segMaxY = (ay > by ? ay : by) + padXY;
         const segMinZ = (az < bz ? az : bz) - padZ, segMaxZ = (az > bz ? az : bz) + padZ;
 
-        // Abrimos el contenedor objeto resultado
-        const mejor = { fraccion: 1, fin: [bx, by, bz], normal: [0, 0, 0], todoSolido: false, empiezaSolido: false };
+        // Abrimos el contenedor objeto resultado (reutiliza "out" si fue provisto)
+        let mejor;
+        if (out) {
+            mejor = out;
+            mejor.fraccion = 1;
+            mejor.fin[0] = bx; mejor.fin[1] = by; mejor.fin[2] = bz;
+            mejor.normal[0] = 0; mejor.normal[1] = 0; mejor.normal[2] = 0;
+            mejor.todoSolido = false;
+            mejor.empiezaSolido = false;
+        } else {
+            mejor = { fraccion: 1, fin: [bx, by, bz], normal: [0, 0, 0], todoSolido: false, empiezaSolido: false };
+        }
         // Abrimos bucle sobre el mundo y las entidades sólidas (con rechazo AABB)
         for (let i = 0; i < solidos.length; i++) {
             const s = solidos[i];
@@ -346,6 +357,9 @@ const _v2Bsp = [0, 0, 0];
 const _pruebaDestrabe = [0, 0, 0];
 const _DIRS_DESTRABE_Z = [1, 0, -1];
 const _DIRS_DESTRABE_XY = [0, 1, -1];
+const _trOutDeslizar = { fraccion: 1, fin: [0, 0, 0], normal: [0, 0, 0], todoSolido: false, empiezaSolido: false };
+const _trOutMover = { fraccion: 1, fin: [0, 0, 0], normal: [0, 0, 0], todoSolido: false, empiezaSolido: false };
+const _resMoverBsp = { enSuelo: false, agachado: false, subioEscalon: 0, aterrizo: 0 };
 
 // Abrimos función: mueve el origen deslizando por paredes (como PM_FlyMove), hasta 4 choques por paso
 function deslizarBsp(col, casco, origen, vel, dt) {
@@ -360,7 +374,7 @@ function deslizarBsp(col, casco, origen, vel, dt) {
         _finDeslizar[0] = origen[0] + vel[0] * tiempo;
         _finDeslizar[1] = origen[1] + vel[1] * tiempo;
         _finDeslizar[2] = origen[2] + vel[2] * tiempo;
-        const tr = col.trazar(casco, origen, _finDeslizar);
+        const tr = col.trazar(casco, origen, _finDeslizar, _trOutDeslizar);
         // Abrimos condicional: quedamos trabados dentro de algo sólido
         if (tr.todoSolido) {
             vel[0] = vel[1] = vel[2] = 0;
@@ -452,11 +466,11 @@ function moverJugadorBsp(col, estado, dt, enEscalera = false) {
             _o2Bsp[0] = ix; _o2Bsp[1] = iy; _o2Bsp[2] = iz;
             _v2Bsp[0] = vix; _v2Bsp[1] = viy; _v2Bsp[2] = viz;
             _finBsp[0] = ix; _finBsp[1] = iy; _finBsp[2] = iz + ALTURA_ESCALON;
-            const arriba = col.trazar(casco, _o2Bsp, _finBsp);
+            const arriba = col.trazar(casco, _o2Bsp, _finBsp, _trOutMover);
             if (!arriba.todoSolido) { _o2Bsp[0] = arriba.fin[0]; _o2Bsp[1] = arriba.fin[1]; _o2Bsp[2] = arriba.fin[2]; }
             deslizarBsp(col, casco, _o2Bsp, _v2Bsp, dt);
             _finBsp[0] = _o2Bsp[0]; _finBsp[1] = _o2Bsp[1]; _finBsp[2] = _o2Bsp[2] - ALTURA_ESCALON - (_o2Bsp[2] - iz);
-            const bajada = col.trazar(casco, _o2Bsp, _finBsp);
+            const bajada = col.trazar(casco, _o2Bsp, _finBsp, _trOutMover);
             let usarEscalon = false;
             // Abrimos condicional: el escalón vale si aterrizamos sobre piso caminable y avanzamos más
             if (!bajada.todoSolido && bajada.fraccion < 1 && bajada.normal[2] >= NORMAL_SUELO_MINIMA) {
@@ -485,7 +499,7 @@ function moverJugadorBsp(col, estado, dt, enEscalera = false) {
     if (enEscalera ? vel[2] <= 0 : vel[2] <= 180) {
         const distancia = (!enEscalera && estado.enSuelo) ? ALTURA_ESCALON : 2;
         _finBsp[0] = origen[0]; _finBsp[1] = origen[1]; _finBsp[2] = origen[2] - distancia;
-        const abajo = col.trazar(casco, origen, _finBsp);
+        const abajo = col.trazar(casco, origen, _finBsp, _trOutMover);
         // Abrimos condicional: piso caminable debajo
         if (!abajo.todoSolido && abajo.fraccion < 1 && abajo.normal[2] >= NORMAL_SUELO_MINIMA) {
             enSuelo = true;
@@ -500,7 +514,11 @@ function moverJugadorBsp(col, estado, dt, enEscalera = false) {
 
     estado.agachadoReal = agachado;
     estado.enSuelo = enSuelo;
-    return { enSuelo, agachado, subioEscalon, aterrizo: (!enSueloAntes && enSuelo) ? velZPrevia : 0 };
+    _resMoverBsp.enSuelo = enSuelo;
+    _resMoverBsp.agachado = agachado;
+    _resMoverBsp.subioEscalon = subioEscalon;
+    _resMoverBsp.aterrizo = (!enSueloAntes && enSuelo) ? velZPrevia : 0;
+    return _resMoverBsp;
 } // Cerramos la función moverJugadorBsp
 
 // Abrimos función: prueba pequeños desplazamientos hasta encontrar lugar libre (como PM_CheckStuck del motor)

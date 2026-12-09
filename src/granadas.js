@@ -232,12 +232,20 @@ export class GestorGranadas {
           this.explotar(granada);
           continue;
         } // Cerramos condicional de mecha
-        this.mover(granada, dt);
-        // Abrimos condicional: las que explotan al tocar a un zombie (hielo) revisan si rozaron a alguno
-        if (granada.config.explotaAlTocarZombie && ahora - granada.lanzadaEn >= FISICA_GRANADA.toqueDesdeSeg && this.tocaZombie(granada.pos)) {
-          this.explotar(granada);
-          continue;
-        } // Cerramos condicional de toque
+        // Abrimos condicional: las que explotan al tocar a un zombie (hielo) avanzan en 2 subpasos con chequeo anti-tunneling
+        if (granada.config.explotaAlTocarZombie && ahora - granada.lanzadaEn >= FISICA_GRANADA.toqueDesdeSeg) {
+          let toco = false;
+          for (let s = 0; s < 2; s++) {
+            this.mover(granada, dt * 0.5);
+            if (this.tocaZombie(granada.pos)) { toco = true; break; }
+          }
+          if (toco) {
+            this.explotar(granada);
+            continue;
+          }
+        } else {
+          this.mover(granada, dt);
+        } // Cerramos condicional de movimiento y toque
         const m = nav.aMundo(granada.pos);
         // Abrimos el contenedor objeto con la posición de esta granada (Math.round evita 3 strings toFixed por granada)
         posiciones.push({
@@ -338,13 +346,13 @@ export class GestorGranadas {
   } // Cerramos método mover
 
   // Abrimos método: dónde terminaría una granada tirada desde "pos" con "vel" (en el mapa) cuando se cumple la mecha.
-  // Usa exactamente la misma física que el vuelo real (los bots la usan para no tirarla contra un techo)
-  simularTrayectoria(pos, vel, config) {
+  // Soporta pasoSim más grueso (ej. 0.1 s) en barrido inicial para ahorrar raycasts en Workers
+  simularTrayectoria(pos, vel, config, pasoSim = 0.05) {
     // Abrimos el contenedor objeto de una granada de prueba (no se agrega a las que están en vuelo)
     const prueba = { pos: pos.slice(), vel: vel.slice(), config, quieta: false }; // Cerramos el contenedor objeto prueba
-    const ticks = Math.ceil(config.mechaSeg / 0.05);
-    // Abrimos bucle de ticks de 50 ms hasta la mecha
-    for (let i = 0; i < ticks && !prueba.quieta; i++) this.mover(prueba, 0.05);
+    const ticks = Math.ceil(config.mechaSeg / pasoSim);
+    // Abrimos bucle de ticks hasta la mecha
+    for (let i = 0; i < ticks && !prueba.quieta; i++) this.mover(prueba, pasoSim);
     // Cerramos bucle de simulación
     return prueba.pos;
   } // Cerramos método simularTrayectoria
@@ -514,6 +522,7 @@ export class GestorGranadas {
     if (!jugador || !jugador.alive || jugador.role !== ROLES.NEMESIS || sala.roundState !== "PLAYING") return false;
     if (this.estaCongelado(jugador, ahora)) return false;
     if (jugador.bazookaListoEn && ahora < jugador.bazookaListoEn - 0.15) return false;
+    if (!direccionMundo || typeof direccionMundo !== "object") return false;
 
     const nav = this.navegacion();
     const ojos = nav.desdeMundo(jugador.x, jugador.y, jugador.z);
@@ -553,7 +562,8 @@ export class GestorGranadas {
     this.cohetes.set(cohete.id, cohete);
 
     const m = nav.aMundo(cohete.pos);
-    const velMundo = { x: vel[0] * 0.025, y: vel[2] * 0.025, z: -vel[1] * 0.025 };
+    const esc = nav.escala || 0.025;
+    const velMundo = { x: vel[0] * esc, y: vel[2] * esc, z: -vel[1] * esc };
     sala.broadcast({
       type: "rocket_fired",
       id: cohete.id,
@@ -599,12 +609,10 @@ export class GestorGranadas {
       }
       let choco = false;
       for (let s = 0; s < 2; s++) {
-        const hasta = [
-          cohete.pos[0] + cohete.vel[0] * paso,
-          cohete.pos[1] + cohete.vel[1] * paso,
-          cohete.pos[2] + cohete.vel[2] * paso
-        ];
-        const tr = nav.trazarPunto(cohete.pos, hasta);
+        _hastaGranada[0] = cohete.pos[0] + cohete.vel[0] * paso;
+        _hastaGranada[1] = cohete.pos[1] + cohete.vel[1] * paso;
+        _hastaGranada[2] = cohete.pos[2] + cohete.vel[2] * paso;
+        const tr = nav.trazarPunto(cohete.pos, _hastaGranada);
         if (tr.fraccion < 1 || tr.todoSolido) {
           cohete.pos[0] = tr.fin[0] + (tr.normal ? tr.normal[0] * 3 : 0);
           cohete.pos[1] = tr.fin[1] + (tr.normal ? tr.normal[1] * 3 : 0);
@@ -612,9 +620,9 @@ export class GestorGranadas {
           choco = true;
           break;
         }
-        cohete.pos[0] = hasta[0];
-        cohete.pos[1] = hasta[1];
-        cohete.pos[2] = hasta[2];
+        cohete.pos[0] = _hastaGranada[0];
+        cohete.pos[1] = _hastaGranada[1];
+        cohete.pos[2] = _hastaGranada[2];
         if (this.tocaHumanoCohete(cohete.pos)) {
           choco = true;
           break;
@@ -644,7 +652,8 @@ export class GestorGranadas {
     const nav = this.navegacion();
     const cfg = CONFIG_BAZOOKA_NEMESIS;
     const m = nav.aMundo(cohete.pos);
-    const radioMetros = cfg.radioExplosion * 0.025;
+    const esc = nav.escala || 0.025;
+    const radioMetros = cfg.radioExplosion * esc;
 
     sala.broadcast({
       type: "rocket_explode",
@@ -692,8 +701,11 @@ export class GestorGranadas {
         if (atacante && sockAtacante) {
           sala.otorgarRecompensa(sockAtacante, atacante, CONFIG_SALA.apKillBonus, "HUMANO ELIMINADO (BAZOOKA)");
         }
-        console.log(`[BAZOOKA KILL] Nemesis #${cohete.duenoId} voló a #${victima.id} (${danio} dmg, dist ${(dist * 0.025).toFixed(1)}m)`);
+        console.log(`[BAZOOKA KILL] Nemesis #${cohete.duenoId} voló a #${victima.id} (${danio} dmg, dist ${(dist * esc).toFixed(1)}m)`);
       } else {
+        if (atacante && atacante.alive && sala.bots && typeof sala.bots.alSerHerido === "function") {
+          sala.bots.alSerHerido(victima, atacante);
+        }
         const dx = victima.x - m.x, dy = victima.y - m.y, dz = victima.z - m.z;
         const ld = Math.hypot(dx, dy, dz) || 1;
         sala.broadcast({
@@ -712,6 +724,17 @@ export class GestorGranadas {
     }
     if (huboMuerte) sala.verificarFinDeRonda();
   } // Cerramos método explotarCohete
+
+  // Abrimos método: quita quemaduras/congelamientos huérfanos de un jugador al desconectarse o cambiar de rol
+  limpiarJugador(p) {
+    if (!p) return;
+    p.quemadura = null;
+    this.quemados.delete(p);
+    if (p.congelado) {
+      p.congelado = null;
+      this.congelados.delete(p);
+    }
+  } // Cerramos método limpiarJugador
 
   // Abrimos método: entre rondas no queda nada en vuelo ni prendido
   limpiar() {
