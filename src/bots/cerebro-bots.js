@@ -4,7 +4,7 @@
 // Para que parezcan personas: cada bot tiene su "perfil" (reflejos, puntería, torpeza...), solo sabe lo que ve
 // u oye (nada de ver a través de las paredes), cambia de arma y a veces se equivoca en los saltos.
 import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, CONFIG_MUNICION, CLASES_ZOMBIES_SERVIDOR } from "../config.js";
-import { simularMovimientoCS } from "./colision-bsp.js";
+import { simularMovimientoCS, tocaEscaleraBsp } from "./colision-bsp.js";
 import { crearNavegacionBots } from "./navegacion.js";
 import { DATOS_MAPA_ZM_OUTPOST } from "./mapa-zm_outpost.js";
 
@@ -171,7 +171,7 @@ const COS_MITAD_GARRA = Math.cos((AJUSTES_BOTS.conoGarraGrados / 2) * Math.PI / 
 const OFFSETS_DESTRABE = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [1, 1, 0], [-1, -1, 0], [1, -1, 0], [-1, 1, 0]];
 const GIROS_SEPARAR_CS = [0, 0.8, -0.8, 1.6, -1.6].map((g) => [Math.cos(g), Math.sin(g)]);
 const DESVIOS_ESQUIVO = [14, -14, 24, -24];
-const _entCSBot = { adelante: 0, lado: 0, dirX: 0, dirY: 0, saltar: false, agachar: false, caminar: false, multVelocidad: 1, multGravedad: 1, mirandoArriba: false };
+const _entCSBot = { adelante: 0, lado: 0, dirX: 0, dirY: 0, saltar: false, agachar: false, caminar: false, multVelocidad: 1, multGravedad: 1, mirandoArriba: false, escaleraModo: 0 };
 const _antesMovBot = [0, 0, 0];
 const _qDestrabeBot = [0, 0, 0];
 const _pasoSepBot = [0, 0, 0];
@@ -2084,7 +2084,9 @@ export class GestorBotsZP {
         else { cerebro.camino = []; cerebro.repensarEn = 0; }
         return;
       }
-      if (horizontal < 260 && Math.abs(difAltura) < 20 && !cerebro.tramoFisico && this.rectaSegura(cerebro, presa.o, ahora, presa.jugador.id)) cerebro.directo = presa.o;
+      if (horizontal < 260 && Math.abs(difAltura) < 20 && !cerebro.tramoFisico
+        && !(difAltura > -8 && tocaEscaleraBsp(nav.col, yo, cerebro.est.agachadoReal))
+        && this.rectaSegura(cerebro, presa.o, ahora, presa.jugador.id)) cerebro.directo = presa.o;
       // El novato tira zarpazos al aire antes de estar en rango
       if (perfil.garraAire && !this.sala.granadas.estaCongelado(cerebro.player) && horizontal >= AJUSTES_BOTS.alcanceGarra && horizontal < AJUSTES_BOTS.alcanceGarra + perfil.garraAire && ahora >= cerebro.proximaGarra) {
         cerebro.proximaGarra = ahora + AJUSTES_BOTS.pausaGarraSeg * azar(0.85, 1.35);
@@ -3139,7 +3141,9 @@ export class GestorBotsZP {
       _entCSBot.caminar = false;
       _entCSBot.multVelocidad = (tf.salto && p.role !== ROLES.NEMESIS ? 1 : (stats.speedMult || 1) * cerebro.perfil.velocidad) * lentitud;
       _entCSBot.multGravedad = tf.salto && p.role !== ROLES.NEMESIS ? 1 : (stats.gravityMult || 1);
-      _entCSBot.mirandoArriba = b[2] > this.pies(cerebro) + 4;
+      const piesTf = this.pies(cerebro);
+      _entCSBot.mirandoArriba = piesTf < b[2] + 2;
+      _entCSBot.escaleraModo = piesTf < b[2] + 2 ? 1 : (piesTf > b[2] + 20 ? -1 : 0);
       simularMovimientoCS(nav.col, est, _entCSBot, dt / 2);
       if (saltar && !est.enSuelo) tf.despego = true;
       // Caminando (caídas) nadie atraviesa a nadie; en el aire de un salto lo dejamos pasar y al caer se acomoda
@@ -3225,29 +3229,39 @@ export class GestorBotsZP {
       const q = nav.punto(sig);
       if (nav.esSalto(tipo) || tipo === 2 || nav.esAgachado(sig) || est.agachadoReal || this.pies(cerebro) - q[2] > 14 || q[2] - this.pies(cerebro) > 20) brinca = false;
     }
-    if (!brinca && !cerebro.directo && !cerebro.quieto && !pausado && !empujado && cerebro.camino.length) {
+    const enEscaleraBot = tocaEscaleraBsp(nav.col, o, est.agachadoReal);
+    if (!enEscaleraBot && !brinca && !cerebro.directo && !cerebro.quieto && !pausado && !empujado && cerebro.camino.length) {
       if (this.seguirCamino(cerebro, dt, ahora)) return;
     }
 
-    let dirX = 0, dirY = 0, adelante = 0, subir = false, agachar = false;
+    let dirX = 0, dirY = 0, adelante = 0, subir = false, escaleraModo = 0, agachar = false;
+    const piesActual = this.pies(cerebro);
     if (pausado) {
       // quieto (AFK o una "pausa" humana)
     } else if (destrabando) {
       // D3: destrabe físico: camina hacia un costado/atrás y salta una vez (en vez de teletransportarse)
       dirX = cerebro.destrabeDir[0]; dirY = cerebro.destrabeDir[1];
       adelante = 1;
+      escaleraModo = 0;
     } else if (cerebro.directo) {
       dirX = cerebro.directo[0] - o[0]; dirY = cerebro.directo[1] - o[1];
       adelante = 1;
+      const zObjDirecto = cerebro.directo[2] - 36;
+      subir = piesActual < zObjDirecto + 2;
+      escaleraModo = subir ? 1 : (piesActual > zObjDirecto + 20 ? -1 : 0);
       cerebro.camino = [];
     } else if (cerebro.camino.length && !cerebro.quieto) {
       const siguiente = cerebro.camino[0];
       const q = nav.punto(siguiente);
       dirX = q[0] - o[0]; dirY = q[1] - o[1];
       adelante = 1;
-      subir = q[2] > this.pies(cerebro) + 4;
+      subir = piesActual < q[2] + 2;
+      escaleraModo = subir ? 1 : (piesActual > q[2] + 20 ? -1 : 0);
       agachar = nav.esAgachado(siguiente) || (cerebro.nodoPrevio >= 0 && nav.esAgachado(cerebro.nodoPrevio));
-      if (Math.hypot(dirX, dirY) < 18 && Math.abs(q[2] - this.pies(cerebro)) < (brinca ? 70 : 30)) cerebro.nodoPrevio = cerebro.camino.shift();
+      const difZ = q[2] - piesActual;
+      // En escalera no descartamos el nodo superior mientras los pies sigan por debajo de la plataforma
+      const llegoZ = enEscaleraBot ? (difZ <= 0 && Math.abs(difZ) < 18) : (Math.abs(difZ) < (brinca ? 70 : 30));
+      if (Math.hypot(dirX, dirY) < 18 && llegoZ) cerebro.nodoPrevio = cerebro.camino.shift();
     }
     // Salto del "bunny hop": cada uno a su ritmo (no todos a la vez)
     let saltar = false;
@@ -3275,7 +3289,7 @@ export class GestorBotsZP {
     if (cerebro.quieto && cerebro.puesto >= 0 && nav.esAgachado(cerebro.puesto)) agachar = true;
 
     const largo = Math.hypot(dirX, dirY);
-    if (largo > 0.001) { dirX /= largo; dirY /= largo; } else { adelante = 0; }
+    if (largo > 0.001) { dirX /= largo; dirY /= largo; } else if (!(enEscaleraBot && escaleraModo !== 0)) { adelante = 0; }
 
     // Detector de atascos (solo en el modo con física): recalcula y, si sigue muy trabado, lo destraba
     if (ahora >= cerebro.revisarAtascoEn) {
@@ -3336,6 +3350,7 @@ export class GestorBotsZP {
     _entCSBot.multVelocidad = multVel;
     _entCSBot.multGravedad = multGrav;
     _entCSBot.mirandoArriba = subir;
+    _entCSBot.escaleraModo = escaleraModo;
     for (let i = 0; i < 2; i++) {
       _antesMovBot[0] = o[0]; _antesMovBot[1] = o[1]; _antesMovBot[2] = o[2];
       _entCSBot.saltar = saltar && i === 0;

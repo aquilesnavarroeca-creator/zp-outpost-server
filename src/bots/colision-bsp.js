@@ -611,14 +611,23 @@ function simularMovimientoCS(col, est, ent, dt) {
     if (est.agachadoReal && est.enSuelo) velDeseada *= cv.factorAgachado;
     else if (ent.caminar) velDeseada *= cv.factorCaminar;
 
-    // --- Escaleras: sin gravedad, W sube mirando arriba y baja mirando abajo
+    // --- Escaleras: sin gravedad; escaleraModo (1=subir, 0=salir horizontal en la punta, -1=bajar) evita rebotes en el borde superior
     const enEscalera = !ent.saltar && tocaEscaleraBsp(col, est.origen, est.agachadoReal);
     // Abrimos condicional: movimiento en escalera
     if (enEscalera) {
-        const sentido = ent.mirandoArriba ? 1 : -1;
-        vel[2] = ent.adelante * sentido * cv.velocidadEscalera * multVel;
-        vel[0] = wx * velDeseada * 0.6;
-        vel[1] = wy * velDeseada * 0.6;
+        const sentido = (typeof ent.escaleraModo === "number")
+            ? ent.escaleraModo
+            : (ent.mirandoArriba ? 1 : -1);
+        if (sentido === 0) {
+            vel[2] = 0;
+            vel[0] = wx * velDeseada;
+            vel[1] = wy * velDeseada;
+        } else {
+            vel[2] = ent.adelante * sentido * cv.velocidadEscalera * multVel;
+            const kHoriz = sentido > 0 ? 0.8 : 0.6;
+            vel[0] = wx * velDeseada * kHoriz;
+            vel[1] = wy * velDeseada * kHoriz;
+        }
         const res = moverJugadorBsp(col, est, dt, true);
         res.enEscalera = true;
         return res;
@@ -663,4 +672,4 @@ function simularMovimientoCS(col, est, ent, dt) {
 
 // === FIN: Movimiento estilo CS 1.6 ===
 
-export { crearColisionBsp, simularMovimientoCS, CASCOS_JUGADOR, CVARS_MOVIMIENTO_CS };
+export { crearColisionBsp, simularMovimientoCS, tocaEscaleraBsp, CASCOS_JUGADOR, CVARS_MOVIMIENTO_CS };
