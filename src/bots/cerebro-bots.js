@@ -2130,12 +2130,12 @@ export class GestorBotsZP {
               const dirM = { x: dx / l, y: dz / l, z: -dy / l };
               this.sala.granadas.dispararCoheteNemesis(p, origM, dirM);
             }
-            cerebro.bazookaGuardarEn = ahora + 0.65;
+            cerebro.bazookaGuardarEn = ahora + 0.90;
           }
         } else if ((!p.bazookaListoEn || ahora >= p.bazookaListoEn) && horizontal >= 200 && horizontal <= 1500 && nav.seVen(ojosNem, blancoNem)) {
           p.bazookaActiva = true;
           this.sala.broadcast({ type: "nemesis_bazooka_mode", id: p.id, equipped: true }, socketFalso);
-          cerebro.bazookaApuntandoHasta = ahora + 0.45; // Breve aviso visual con el modelo P en el hombro antes de disparar
+          cerebro.bazookaApuntandoHasta = ahora + 1.15; // Aviso visual claro con la bazooka levantada antes de disparar
         }
       }
       if (!cerebro.bazookaApuntandoHasta && horizontal < AJUSTES_BOTS.alcanceGarra && Math.abs(difAltura) < 56 && ahora >= cerebro.proximaGarra
