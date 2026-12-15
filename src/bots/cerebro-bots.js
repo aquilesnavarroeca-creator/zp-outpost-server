@@ -144,20 +144,20 @@ export const CLASES_BOT = {
   },
   // Jugador habitual: busca bunker enseguida, cambia a la Deagle, hace kiting básico, rodea como zombie
   experimentado: {
-    parte: 0.35, reaccion: [0.3, 0.45], punteria: [0.85, 1.05], probCabeza: 0.12,
+    parte: 0.35, reaccion: [0.3, 0.45], punteria: [0.85, 1.05], probCabeza: 0.08,
     rafaga: [6, 13], pausaRafaga: [0.2, 0.6], gatillo: [1.0, 1.3], rematador: 0.6, cambiaRapido: true,
     escalona: false, kiting: 220, panico: 0.15, presionPunteria: 0.7, dudaCountdown: [0, 0.8], bunker: "normal",
     torpezaH: [0.02, 0.06], torpezaZ: [0.03, 0.08], saltarin: 0.55, zigzag: 16, ruidoCamino: [0.15, 0.6], rodea: true,
-    garraAire: 0, oleada: false, flanquea: false, cambiaObjetivo: true, giroHerido: 9, errores: 1, probDeagle: 0.2,
+    garraAire: 0, oleada: false, flanquea: false, cambiaObjetivo: true, giroHerido: 7.5, errores: 1, probDeagle: 0.2,
     huyeBunkerCaido: 0.5
   },
-  // Veterano: mejores bunkers en grupo, ráfagas cortas a la cabeza, escalona recargas, oleadas y flanqueos como zombie
+  // Veterano: mejores bunkers en grupo, ráfagas cortas, escalona recargas, oleadas y flanqueos como zombie
   experto: {
-    parte: 0.45, reaccion: [0.18, 0.28], punteria: [1.1, 1.25], probCabeza: 0.22,
+    parte: 0.45, reaccion: [0.18, 0.28], punteria: [1.05, 1.2], probCabeza: 0.14,
     rafaga: [3, 5], pausaRafaga: [0.2, 0.45], gatillo: [1.0, 1.15], rematador: 0.9, cambiaRapido: true,
     escalona: true, kiting: 320, panico: 0, presionPunteria: 0.85, dudaCountdown: [0, 0.2], bunker: "mejor",
     torpezaH: [0.01, 0.03], torpezaZ: [0.02, 0.05], saltarin: 0.9, zigzag: 28, ruidoCamino: [0.3, 0.7], rodea: true,
-    garraAire: 0, oleada: true, flanquea: true, cambiaObjetivo: true, giroHerido: 14, errores: 0.5, probDeagle: 0.25,
+    garraAire: 0, oleada: true, flanquea: true, cambiaObjetivo: true, giroHerido: 9.5, errores: 0.5, probDeagle: 0.25,
     huyeBunkerCaido: 1
   }
 }; // Cerramos el contenedor objeto CLASES_BOT
@@ -182,6 +182,11 @@ const _trScratchBot = { fraccion: 1, fin: [0, 0, 0], normal: [0, 0, 0], todoSoli
 const _anchoResBot = { izq: 0, der: 0 };
 const _velCeroBot = [0, 0, 0];
 const _candStandBot = [0, 0, 0];
+const _pisoUpBot = [0, 0, 0];
+const _pisoDnBot = [0, 0, 0];
+const _pisoPopBot = [0, 0, 0];
+const _pasoSepArriba = [0, 0, 0];
+const _OFFSETS_POP_PISO = [2, 5, 9, 14, 20, 26];
 const azar = (a, b) => a + Math.random() * (b - a);
 const entre = (rango) => azar(rango[0], rango[1]);
 const entero = (a, b) => Math.floor(azar(a, b + 1));
@@ -459,6 +464,8 @@ export class GestorBotsZP {
     cerebro.bazookaApuntandoHasta = 0;
     cerebro.bazookaGuardarEn = 0;
     cerebro._rectaCache = null;
+    cerebro.mira = null;
+    cerebro.mirarObjetivoId = null;
     if (esRolHumano(player.role) && player.weapon) {
       cerebro.arma = player.weapon;
     }
@@ -477,6 +484,8 @@ export class GestorBotsZP {
     cerebro.bazookaApuntandoHasta = 0;
     cerebro.bazookaGuardarEn = 0;
     cerebro._rectaCache = null;
+    cerebro.mira = null;
+    cerebro.mirarObjetivoId = null;
     // Un spawn donde no haya nadie parado
     let nodo = nav.spawns[Math.floor(Math.random() * nav.spawns.length)];
     for (let i = 0; i < 12 && this.chocaConJugador(cerebro, nav.centroNodo(nodo), nav.esAgachado(nodo)); i++) {
@@ -1034,16 +1043,117 @@ export class GestorBotsZP {
     return mejor;
   } // Cerramos método recuerdoMasReciente
 
-  // Abrimos método: el bot gira la cabeza hacia un punto (con velocidad de giro limitada)
-  mirarHacia(cerebro, o, dt, velocidadGiro = 9) {
+  // Abrimos método: el bot gira la mirada como una persona real (inercia en yaw y pitch, retraso de seguimiento, deriva natural y retroceso)
+  mirarHacia(cerebro, o, dt, velocidadGiro = 6.5, esCombate = false) {
     const yo = cerebro.est.origen;
-    const fx = o[0] - yo[0], fy = o[1] - yo[1];
     const p = cerebro.player;
-    const dif = angulo(Math.atan2(-fx, fy) - p.yaw);
-    const maximo = velocidadGiro * dt;
-    p.yaw = angulo(p.yaw + Math.max(-maximo, Math.min(maximo, dif)));
-    p.pitch = Math.atan2(o[2] - yo[2], Math.max(1, Math.hypot(fx, fy))) * 0.9;
-    return Math.abs(dif);
+    const perfil = cerebro.perfil || {};
+    const clase = perfil.clase || "experimentado";
+    const esZ = esRolZombie(p.role);
+    const ahora = Date.now() / 1000;
+    let m = cerebro.mira;
+    if (!m) {
+      m = cerebro.mira = {
+        objId: null,
+        posX: o[0], posY: o[1], posZ: o[2],
+        errYaw: 0, errPitch: 0,
+        destErrYaw: 0, destErrPitch: 0,
+        proxErrEn: 0,
+        velYaw: 0, velPitch: 0,
+        retroYaw: 0, retroPitch: 0,
+        fase: Math.random() * Math.PI * 2
+      };
+    }
+
+    // Punto seguido con retraso visual humano (al cambiar de blanco o al esquivar, la mira tarda un instante en alcanzarlo)
+    let tx = o[0], ty = o[1], tz = o[2];
+    if (esCombate) {
+      const objId = cerebro.mirarObjetivoId ?? null;
+      if (objId !== m.objId) {
+        m.objId = objId;
+        const desvInit = clase === "novato" ? 0.20 : clase === "experimentado" ? 0.13 : 0.08;
+        m.destErrYaw = azar(-desvInit, desvInit);
+        m.destErrPitch = azar(-desvInit * 0.65, desvInit * 0.65);
+        m.proxErrEn = ahora + azar(0.25, 0.55);
+        const distInit = Math.max(40, Math.hypot(o[0] - yo[0], o[1] - yo[1]));
+        const blend = 0.55;
+        m.posX = yo[0] + (o[0] - yo[0]) * blend + (-Math.sin(p.yaw || 0) * distInit) * (1 - blend);
+        m.posY = yo[1] + (o[1] - yo[1]) * blend + (Math.cos(p.yaw || 0) * distInit) * (1 - blend);
+        m.posZ = o[2] + azar(-12, 8);
+      } else {
+        const kSeg = esZ
+          ? (clase === "experto" ? 6.2 : 4.8)
+          : (clase === "experto" ? 8.2 : clase === "experimentado" ? 6.4 : 4.6);
+        const fSeg = 1 - Math.exp(-kSeg * dt);
+        m.posX += (o[0] - m.posX) * fSeg;
+        m.posY += (o[1] - m.posY) * fSeg;
+        m.posZ += (o[2] - m.posZ) * (fSeg * 0.78);
+      }
+      tx = m.posX; ty = m.posY; tz = m.posZ;
+
+      // Deriva humana continua (nadie sostiene la mira clavada a 0° sobre la cabeza)
+      if (ahora >= m.proxErrEn) {
+        const ampY = esZ
+          ? (p.role === ROLES.NEMESIS ? 0.11 : 0.15)
+          : (clase === "novato" ? 0.14 : clase === "experimentado" ? 0.095 : 0.058);
+        const ampP = esZ
+          ? 0.085
+          : (clase === "novato" ? 0.095 : clase === "experimentado" ? 0.065 : 0.042);
+        const multPresion = cerebro.bajoPresion ? 1.35 : 1.0;
+        m.destErrYaw = azar(-ampY, ampY) * multPresion;
+        m.destErrPitch = azar(-ampP, ampP) * multPresion;
+        m.proxErrEn = ahora + azar(0.38, 0.95);
+      }
+      const fErr = 1 - Math.exp(-4.2 * dt);
+      m.errYaw += (m.destErrYaw - m.errYaw) * fErr;
+      m.errPitch += (m.destErrPitch - m.errPitch) * fErr;
+    } else {
+      m.objId = null;
+      m.posX = o[0]; m.posY = o[1]; m.posZ = o[2];
+      const fCero = 1 - Math.exp(-5 * dt);
+      m.errYaw *= (1 - fCero);
+      m.errPitch *= (1 - fCero);
+    }
+
+    // Decaimiento suave del retroceso acumulado de disparos
+    const kRetro = Math.exp(-7.5 * dt);
+    m.retroYaw *= kRetro;
+    m.retroPitch *= kRetro;
+
+    // Micro-oscilación orgánica de mano/cabeza
+    const swayYaw = Math.sin(ahora * 2.1 + m.fase) * (esCombate ? 0.014 : 0.022);
+    const swayPitch = Math.cos(ahora * 1.7 + m.fase) * (esCombate ? 0.010 : 0.014);
+
+    const fx = tx - yo[0], fy = ty - yo[1];
+    const horiz = Math.max(1, Math.hypot(fx, fy));
+    const yawIdeal = Math.atan2(-fx, fy);
+    const pitchIdeal = Math.max(-1.05, Math.min(1.05, Math.atan2(tz - yo[2], horiz) * 0.88));
+
+    const yawObjetivo = angulo(yawIdeal + m.errYaw + swayYaw + m.retroYaw);
+    const pitchObjetivo = Math.max(-1.1, Math.min(1.1, pitchIdeal + m.errPitch + swayPitch + m.retroPitch));
+
+    // Velocidad angular humana (resorte amortiguado con tope realista en YAW y PITCH)
+    const topeClase = esZ
+      ? (p.role === ROLES.NEMESIS ? 5.6 : 5.2)
+      : (clase === "novato" ? 4.4 : clase === "experimentado" ? 5.9 : 7.4);
+    const maxYaw = Math.min(velocidadGiro || topeClase, topeClase * 1.15);
+    const maxPitch = maxYaw * 0.65;
+
+    const difYawObj = angulo(yawObjetivo - (p.yaw || 0));
+    const difPitchObj = pitchObjetivo - (p.pitch || 0);
+
+    const rigidez = esCombate ? (clase === "experto" ? 58 : clase === "experimentado" ? 44 : 32) : 36;
+    const amort = esCombate ? (clase === "experto" ? 13.5 : clase === "experimentado" ? 11.5 : 9.8) : 11.5;
+    m.velYaw += (difYawObj * rigidez - m.velYaw * amort) * dt;
+    m.velPitch += (difPitchObj * rigidez * 0.8 - m.velPitch * amort) * dt;
+    m.velYaw = Math.max(-maxYaw, Math.min(maxYaw, m.velYaw));
+    m.velPitch = Math.max(-maxPitch, Math.min(maxPitch, m.velPitch));
+
+    p.yaw = angulo((p.yaw || 0) + m.velYaw * dt);
+    p.pitch = Math.max(-1.15, Math.min(1.15, (p.pitch || 0) + m.velPitch * dt));
+
+    const yawReal = Math.atan2(-(o[0] - yo[0]), o[1] - yo[1]);
+    return Math.abs(angulo(yawReal - p.yaw));
   } // Cerramos método mirarHacia
 
   // Abrimos método: pide un camino hasta un punto de la red. No se calcula en el momento: entra en la cola de
@@ -1590,7 +1700,8 @@ export class GestorBotsZP {
     const objetivo = jugando ? cerebro.objetivo : null;
     const perfil = cerebro.perfil;
     cerebro.mirar = null;
-    cerebro.giro = 9;
+    cerebro.mirarObjetivoId = null;
+    cerebro.giro = 6.5;
     cerebro.quieto = false;
     cerebro.brincar = false;
     cerebro.caminando = false;
@@ -1635,7 +1746,9 @@ export class GestorBotsZP {
     if (tirandoGranada) {
       // (cerebro.mirar ya apunta hacia el tiro)
     } else if (objetivo) {
-      cerebro.mirar = [objetivo.o[0], objetivo.o[1], objetivo.o[2] + 10];
+      // Apunta a la altura del pecho/torso (no clavado en la cabeza); mirarHacia suma deriva e inercia humana
+      cerebro.mirar = [objetivo.o[0], objetivo.o[1], objetivo.o[2] + (objetivo.jugador.crouch ? 2 : 3)];
+      cerebro.mirarObjetivoId = objetivo.jugador.id;
       this.manejarArmas(socketFalso, cerebro, objetivo, ahora);
       this.disparar(socketFalso, cerebro, objetivo, ahora);
     } else {
@@ -1945,6 +2058,12 @@ export class GestorBotsZP {
     } else {
       this.sala.broadcast({ type: "weapon_fire", id: p.id, weapon: arma.id }, socketFalso);
     }
+    // Retroceso visual realista en la mira del bot al disparar (se nota al espectearlo)
+    if (cerebro.mira) {
+      const kRec = esPistola ? 1.45 : 1.0;
+      cerebro.mira.retroPitch = Math.min(0.18, (cerebro.mira.retroPitch || 0) + azar(0.016, 0.032) * kRec);
+      cerebro.mira.retroYaw = Math.max(-0.12, Math.min(0.12, (cerebro.mira.retroYaw || 0) + azar(-0.020, 0.020) * kRec));
+    }
     p.ultimoDisparoEn = ahora;
     this.oirDisparo(p);
     if (cerebro.bunker >= 0) this.alertas.set(cerebro.bunker, { o: [posEnemigo[0], posEnemigo[1], posEnemigo[2] + 10], t: ahora });
@@ -1967,6 +2086,8 @@ export class GestorBotsZP {
     const lateral = Math.abs((v[0] * ly - v[1] * lx) / lh) + Math.abs(v[2]) * 0.5;
     const angular = lateral / Math.max(100, distEnemigo);
     prob /= 1 + angular * (AJUSTES_BOTS.seguimientoLateral[cerebro.perfil.clase] || 1.5);
+    // Coherencia visual: cuanto más corrida esté la mira humana del blanco, menor chance de acertar
+    prob *= Math.max(0.45, 1 - (cerebro.desvioMirada || 0) * 1.4);
     this.anotar(cerebro, "tiros");
     // Abrimos condicional: la bala pega
     if (Math.random() < prob) {
@@ -2005,7 +2126,8 @@ export class GestorBotsZP {
     const nav = this.navegacion();
     const perfil = cerebro.perfil;
     cerebro.mirar = null;
-    cerebro.giro = 9;
+    cerebro.mirarObjetivoId = null;
+    cerebro.giro = 6;
     cerebro.directo = null;
     cerebro.quieto = false;
     cerebro.caminando = false;
@@ -2055,7 +2177,8 @@ export class GestorBotsZP {
     if (presa) {
       const difAltura = presa.o[2] - yo[2];
       const horizontal = Math.hypot(presa.o[0] - yo[0], presa.o[1] - yo[1]);
-      cerebro.mirar = [presa.o[0], presa.o[1], presa.o[2] + 10];
+      cerebro.mirar = [presa.o[0], presa.o[1], presa.o[2] + (presa.jugador.crouch ? 1 : 2)];
+      cerebro.mirarObjetivoId = presa.jugador.id;
       const presaEnBunker = (this.ubicacionHumanos.get(presa.jugador.id) ?? -1) >= 0;
       // C: herido y bajo fuego → se cubre 2-3 s fuera de la vista y vuelve (no durante el empuje de un asedio)
       if (tactico && !cerebro.empujandoAsedio && ahora >= (cerebro.proximaCubierta || 0)
@@ -2126,7 +2249,11 @@ export class GestorBotsZP {
           } else if (ahora >= cerebro.bazookaApuntandoHasta) {
             cerebro.bazookaApuntandoHasta = 0;
             if (nav.seVen(ojosNem, blancoNem) && horizontal >= 140) {
-              const dx = blancoNem[0] - ojosNem[0], dy = blancoNem[1] - ojosNem[1], dz = blancoNem[2] - ojosNem[2];
+              // Sutil dispersión humana en el cohete del Nemesis (no es un aimbot láser perfecto)
+              const disp = Math.min(48, horizontal * 0.045);
+              const dx = blancoNem[0] + azar(-disp, disp) - ojosNem[0];
+              const dy = blancoNem[1] + azar(-disp, disp) - ojosNem[1];
+              const dz = blancoNem[2] + azar(-disp * 0.55, disp * 0.55) - ojosNem[2];
               const l = Math.hypot(dx, dy, dz) || 1;
               const origM = nav.aMundo(ojosNem);
               const dirM = { x: dx / l, y: dz / l, z: -dy / l };
@@ -2892,6 +3019,41 @@ export class GestorBotsZP {
     return false;
   } // Cerramos método hayAlguienCerca
 
+  // Abrimos método: asienta los pies del bot exactamente sobre el piso BSP sólido (crucial en cúpulas redondeadas y rampas)
+  asentarEnPiso(cerebro) {
+    const est = cerebro.est;
+    if (!est.enSuelo) return;
+    const nav = this.navegacion();
+    const o = est.origen;
+    if (tocaEscaleraBsp(nav.col, o, est.agachadoReal)) return;
+    const casco = est.agachadoReal ? 3 : 1;
+
+    // 1) Subimos hasta 18 u respetando techos bajos; si ya estaba metido en una cúpula/pendiente, lo sacamos hacia arriba
+    _pisoUpBot[0] = o[0]; _pisoUpBot[1] = o[1]; _pisoUpBot[2] = o[2] + 18;
+    const trUp = nav.col.trazar(casco, o, _pisoUpBot, _trScratchBot);
+    let topZ = trUp.fin[2];
+    if (trUp.empiezaSolido || trUp.todoSolido) {
+      let salio = false;
+      for (let i = 0; i < _OFFSETS_POP_PISO.length; i++) {
+        _pisoPopBot[0] = o[0]; _pisoPopBot[1] = o[1]; _pisoPopBot[2] = o[2] + _OFFSETS_POP_PISO[i];
+        if (nav.col.hayLugar(casco, _pisoPopBot)) {
+          topZ = _pisoPopBot[2];
+          salio = true;
+          break;
+        }
+      }
+      if (!salio) return;
+    }
+
+    // 2) Trazamos hacia abajo desde topZ hasta encontrar la superficie real caminable (normal.z >= 0.7)
+    _pisoUpBot[0] = o[0]; _pisoUpBot[1] = o[1]; _pisoUpBot[2] = topZ;
+    _pisoDnBot[0] = o[0]; _pisoDnBot[1] = o[1]; _pisoDnBot[2] = o[2] - 18;
+    const trDn = nav.col.trazar(casco, _pisoUpBot, _pisoDnBot, _trScratchBot);
+    if (!trDn.todoSolido && !trDn.empiezaSolido && trDn.fraccion < 1 && trDn.normal[2] >= 0.7) {
+      o[2] = trDn.fin[2];
+    }
+  } // Cerramos método asentarEnPiso
+
   // Abrimos método: si quedó encimado con alguien (por ejemplo al pararse), se corre un poquito
   separarDeOtros(cerebro) {
     const est = cerebro.est;
@@ -2910,16 +3072,27 @@ export class GestorBotsZP {
     const casco = est.agachadoReal ? 3 : 1;
     const nav = this.navegacion();
     const distPaso = urgente ? 8 : 4;
-    // Se corre 4 unidades solo si ahí sigue habiendo piso (no se tira de una cornisa por despegarse)
+    // Se corre 4 unidades solo si ahí sigue habiendo piso (en pendientes/cúpulas permite subir hasta 10 u y re-asienta)
     for (let i = 0; i < GIROS_SEPARAR_CS.length; i++) {
       const cx = GIROS_SEPARAR_CS[i][0], sx = GIROS_SEPARAR_CS[i][1];
       const ux = (dx * cx - dy * sx) / d, uy = (dx * sx + dy * cx) / d;
       _pasoSepBot[0] = o[0] + ux * distPaso; _pasoSepBot[1] = o[1] + uy * distPaso; _pasoSepBot[2] = o[2];
-      if (!this.pasoLibre(casco, o, _pasoSepBot)) continue;
-      _pisoSepBot[0] = _pasoSepBot[0]; _pisoSepBot[1] = _pasoSepBot[1]; _pisoSepBot[2] = _pasoSepBot[2] - 8;
-      const piso = nav.col.trazar(casco, _pasoSepBot, _pisoSepBot);
+      let origenPrueba = o;
+      if (!this.pasoLibre(casco, o, _pasoSepBot)) {
+        _pasoSepArriba[0] = o[0]; _pasoSepArriba[1] = o[1]; _pasoSepArriba[2] = o[2] + 10;
+        _pasoSepBot[2] = o[2] + 10;
+        if (!this.pasoLibre(casco, o, _pasoSepArriba) || !this.pasoLibre(casco, _pasoSepArriba, _pasoSepBot)) continue;
+        origenPrueba = _pasoSepArriba;
+      }
+      _pisoSepBot[0] = _pasoSepBot[0]; _pisoSepBot[1] = _pasoSepBot[1]; _pisoSepBot[2] = _pasoSepBot[2] - 18;
+      const piso = nav.col.trazar(casco, _pasoSepBot, _pisoSepBot, _trScratchBot);
       if (!urgente && est.enSuelo && (piso.fraccion >= 1 || piso.normal[2] < 0.7)) continue;
       o[0] = _pasoSepBot[0]; o[1] = _pasoSepBot[1];
+      if (!piso.todoSolido && !piso.empiezaSolido && piso.fraccion < 1 && piso.normal[2] >= 0.7) {
+        o[2] = piso.fin[2];
+      } else if (origenPrueba === _pasoSepArriba) {
+        o[2] = _pasoSepBot[2];
+      }
       cerebro.ultimoMov = 'separar';
       return;
     }
@@ -3075,9 +3248,10 @@ export class GestorBotsZP {
     est.enSuelo = true;
     cerebro.atascadoSeg = 0;
     this.separarDeOtros(cerebro);
+    this.asentarEnPiso(cerebro);
     cerebro.ultimaPos = o.slice();
-    if (cerebro.mirar) cerebro.desvioMirada = this.mirarHacia(cerebro, cerebro.mirar, dt, cerebro.giro);
-    else if (mirarA) { this.mirarHacia(cerebro, [mirarA[0], mirarA[1], o[2]], dt); p.pitch *= 0.5; }
+    if (cerebro.mirar) cerebro.desvioMirada = this.mirarHacia(cerebro, cerebro.mirar, dt, cerebro.giro, cerebro.mirarObjetivoId !== null);
+    else if (mirarA) { this.mirarHacia(cerebro, [mirarA[0], mirarA[1], o[2]], dt, 5.5, false); }
     this.escribirPosicion(cerebro);
     return true;
   } // Cerramos método seguirCamino
@@ -3326,14 +3500,15 @@ export class GestorBotsZP {
       }
     }
 
-    if (cerebro.mirar) cerebro.desvioMirada = this.mirarHacia(cerebro, cerebro.mirar, dt, cerebro.giro || 9);
-    else if (adelante) { this.mirarHacia(cerebro, [o[0] + dirX * 100, o[1] + dirY * 100, o[2]], dt); p.pitch *= 0.5; }
+    if (cerebro.mirar) cerebro.desvioMirada = this.mirarHacia(cerebro, cerebro.mirar, dt, cerebro.giro || 6.5, cerebro.mirarObjetivoId !== null);
+    else if (adelante) { this.mirarHacia(cerebro, [o[0] + dirX * 100, o[1] + dirY * 100, o[2]], dt, 5.5, false); }
 
     // Atajo para bots acampando quietos en el piso sin velocidad ni cambio de postura: evita 2x física BSP completa cada tick
     const agacharFinal = agachar || (brinca && !est.enSuelo);
     if (est.enSuelo && !adelante && !saltar && !empujado && agacharFinal === est.agachadoReal
       && est.vel[0] === 0 && est.vel[1] === 0 && est.vel[2] === 0) {
       this.separarDeOtros(cerebro);
+      this.asentarEnPiso(cerebro);
       this.escribirPosicion(cerebro);
       return;
     }
@@ -3362,6 +3537,7 @@ export class GestorBotsZP {
       } else if (adelante && i === 1 && Math.hypot(o[0] - _antesMovBot[0], o[1] - _antesMovBot[1]) > 1) cerebro.filaSeg = 0;
     }
     this.separarDeOtros(cerebro);
+    if (est.enSuelo && !enEscaleraBot) this.asentarEnPiso(cerebro);
     if (o[2] < -4000) this.reubicar(cerebro);
     this.escribirPosicion(cerebro);
   } // Cerramos método mover
