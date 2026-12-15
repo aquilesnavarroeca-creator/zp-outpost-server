@@ -299,28 +299,43 @@ function crearColisionBsp(datos) {
         return false;
     } // Cerramos función tocaZonaTecho
     const CASCO_PARADO = 1, CASCO_AGACHADO = 3;
+    const _trCompAbajo = { fraccion: 1, fin: [0, 0, 0], normal: [0, 0, 0], todoSolido: false, empiezaSolido: false };
+    const _trCompArriba = { fraccion: 1, fin: [0, 0, 0], normal: [0, 0, 0], todoSolido: false, empiezaSolido: false };
     // Abrimos función: trazado del casco de parado armado con dos de agachado (abajo y arriba)
-    function trazarParadoCompuesto(a, b) {
+    function trazarParadoCompuesto(a, b, out = null) {
         _aComp[0] = a[0]; _aComp[1] = a[1]; _aComp[2] = a[2] - 18;
         _bComp[0] = b[0]; _bComp[1] = b[1]; _bComp[2] = b[2] - 18;
-        const abajo = trazar(CASCO_AGACHADO, _aComp, _bComp);
+        const abajo = trazar(CASCO_AGACHADO, _aComp, _bComp, _trCompAbajo);
         _aComp[2] = a[2] + 18; _bComp[2] = b[2] + 18;
-        const arriba = trazar(CASCO_AGACHADO, _aComp, _bComp);
+        const arriba = trazar(CASCO_AGACHADO, _aComp, _bComp, _trCompArriba);
         const r = arriba.fraccion < abajo.fraccion ? arriba : abajo;
         const f = r.fraccion;
+        const todoSolido = abajo.todoSolido || arriba.todoSolido;
+        const empiezaSolido = abajo.empiezaSolido || arriba.empiezaSolido;
+        const fx = todoSolido ? a[0] : a[0] + (b[0] - a[0]) * f;
+        const fy = todoSolido ? a[1] : a[1] + (b[1] - a[1]) * f;
+        const fz = todoSolido ? a[2] : a[2] + (b[2] - a[2]) * f;
+        if (out) {
+            out.fraccion = f;
+            out.fin[0] = fx; out.fin[1] = fy; out.fin[2] = fz;
+            out.normal[0] = r.normal[0]; out.normal[1] = r.normal[1]; out.normal[2] = r.normal[2];
+            out.todoSolido = todoSolido;
+            out.empiezaSolido = empiezaSolido;
+            return out;
+        }
         // Abrimos el contenedor objeto resultado (el fin vuelve al centro del casco de parado)
         return {
             fraccion: f,
-            fin: (abajo.todoSolido || arriba.todoSolido) ? [a[0], a[1], a[2]] : [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f],
-            normal: r.normal,
-            todoSolido: abajo.todoSolido || arriba.todoSolido,
-            empiezaSolido: abajo.empiezaSolido || arriba.empiezaSolido
+            fin: [fx, fy, fz],
+            normal: [r.normal[0], r.normal[1], r.normal[2]],
+            todoSolido,
+            empiezaSolido
         }; // Cerramos el contenedor objeto resultado
     } // Cerramos función trazarParadoCompuesto
-    // Abrimos función pública: trazado que usa el casco compuesto dentro de las zonas de techo levantado
-    function trazarConTechos(indiceCasco, a, b) {
-        if (indiceCasco === CASCO_PARADO && zonasTechos.length && tocaZonaTecho(a, b)) return trazarParadoCompuesto(a, b);
-        return trazar(indiceCasco, a, b);
+    // Abrimos función pública: trazado que usa el casco compuesto dentro de las zonas de techo levantado (propaga scratch out)
+    function trazarConTechos(indiceCasco, a, b, out = null) {
+        if (indiceCasco === CASCO_PARADO && zonasTechos.length && tocaZonaTecho(a, b)) return trazarParadoCompuesto(a, b, out);
+        return trazar(indiceCasco, a, b, out);
     } // Cerramos función trazarConTechos
     // Abrimos función pública: ¿hay lugar? (casco compuesto dentro de las zonas de techo levantado)
     function hayLugarConTechos(indiceCasco, p) {
@@ -612,7 +627,8 @@ function simularMovimientoCS(col, est, ent, dt) {
     else if (ent.caminar) velDeseada *= cv.factorCaminar;
 
     // --- Escaleras: sin gravedad; escaleraModo (1=subir, 0=salir horizontal en la punta, -1=bajar) evita rebotes en el borde superior
-    const enEscalera = !ent.saltar && tocaEscaleraBsp(col, est.origen, est.agachadoReal);
+    // ignorarEscalera evita que un salto verificado cerca de una escalera se vuelva a pegar en el segundo subpaso
+    const enEscalera = !ent.saltar && !ent.ignorarEscalera && tocaEscaleraBsp(col, est.origen, est.agachadoReal);
     // Abrimos condicional: movimiento en escalera
     if (enEscalera) {
         const sentido = (typeof ent.escaleraModo === "number")
