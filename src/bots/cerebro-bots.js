@@ -1081,9 +1081,11 @@ export class GestorBotsZP {
         m.posY = yo[1] + (o[1] - yo[1]) * blend + (Math.cos(p.yaw || 0) * distInit) * (1 - blend);
         m.posZ = o[2] + azar(-12, 8);
       } else {
-        const kSeg = esZ
-          ? (clase === "experto" ? 6.2 : 4.8)
-          : (clase === "experto" ? 8.2 : clase === "experimentado" ? 6.4 : 4.6);
+        const distObj = Math.hypot(o[0] - yo[0], o[1] - yo[1]);
+        const cercaBoost = distObj < 320 ? (1 + (1 - distObj / 320) * 0.65) : 1.0;
+        const kSeg = (esZ
+          ? (clase === "experto" ? 6.4 : 5.0)
+          : (clase === "experto" ? 8.6 : clase === "experimentado" ? 6.8 : 5.2)) * cercaBoost;
         const fSeg = 1 - Math.exp(-kSeg * dt);
         m.posX += (o[0] - m.posX) * fSeg;
         m.posY += (o[1] - m.posY) * fSeg;
@@ -1094,12 +1096,12 @@ export class GestorBotsZP {
       // Deriva humana continua (nadie sostiene la mira clavada a 0° sobre la cabeza)
       if (ahora >= m.proxErrEn) {
         const ampY = esZ
-          ? (p.role === ROLES.NEMESIS ? 0.11 : 0.15)
-          : (clase === "novato" ? 0.14 : clase === "experimentado" ? 0.095 : 0.058);
+          ? (p.role === ROLES.NEMESIS ? 0.10 : 0.14)
+          : (clase === "novato" ? 0.12 : clase === "experimentado" ? 0.085 : 0.052);
         const ampP = esZ
-          ? 0.085
-          : (clase === "novato" ? 0.095 : clase === "experimentado" ? 0.065 : 0.042);
-        const multPresion = cerebro.bajoPresion ? 1.35 : 1.0;
+          ? 0.08
+          : (clase === "novato" ? 0.085 : clase === "experimentado" ? 0.06 : 0.04);
+        const multPresion = cerebro.bajoPresion ? 1.25 : 1.0;
         m.destErrYaw = azar(-ampY, ampY) * multPresion;
         m.destErrPitch = azar(-ampP, ampP) * multPresion;
         m.proxErrEn = ahora + azar(0.38, 0.95);
@@ -2022,7 +2024,9 @@ export class GestorBotsZP {
     const desde = cerebro.vistoDesde.get(enemigo.jugador.id);
     if (desde === undefined || ahora - desde < cerebro.perfil.reaccion * (1 - 0.25 * this.equilibrio)) return;
     if (ahora < cerebro.proximoDisparo) return;
-    if (cerebro.desvioMirada > 0.3) return;
+    // Umbral amplio (30°): los bots disparan ráfagas aunque la mira humana esté todavía alcanzando a un Nemesis rápido
+    // (la probabilidad de impacto abajo ya penaliza los tiros con desvioMirada alto)
+    if (cerebro.desvioMirada > 0.52) return;
 
     // C4: tres rayos al blanco usando su posición VIVA (evita disparar a través de paredes por caché de 0.32 s)
     const nav = this.navegacion();
