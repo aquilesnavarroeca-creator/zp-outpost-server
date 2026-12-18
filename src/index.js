@@ -21,8 +21,9 @@ import {
   calcularStatsJugador
 } from "./config.js";
 import { REGISTRO_MODOS, obtenerModuloModo, elegirModoParaRonda } from "./modes/index.js";
-import { GestorBotsZP } from "./bots/cerebro-bots.js";
+import { GestorBotsZP, AJUSTES_BOTS } from "./bots/cerebro-bots.js";
 import { GestorGranadas } from "./granadas.js";
+import { multiplicadorEmpujeArma } from "../public/compartido/reglas.js";
 
 const DOS_PI = Math.PI * 2;
 const clamp16 = (v) => (v < -32768 ? -32768 : (v > 32767 ? 32767 : v));
@@ -987,9 +988,9 @@ export class ZombieRoom extends DurableObject {
 
     // Si la víctima es un bot, la bala lo empuja hacia atrás como a un zombie de verdad
     // Abrimos el contenedor objeto con lo que define la fuerza del empuje (arma, distancia y si fue a la cabeza).
-    // Con varios perdigones el empuje crece, pero menos que el daño (raíz cuadrada) para no mandarlo volando
+    // Escopeta: "empujePorDisparo" es el empuje del disparo entero (en balas de AK) y baja con la raíz de los perdigones que pegaron
     const datosEmpuje = {
-      danioArma: (armaAtacante.damage || 48) * Math.sqrt(perdigonesQuePegaron) * (perdigonesQuePegaron > 1 ? 1.25 : 1),
+      danioArma: AJUSTES_BOTS.empujeDanioReferencia * multiplicadorEmpujeArma(armaAtacante, perdigonesQuePegaron, AJUSTES_BOTS.empujeDanioReferencia),
       distanciaMundo: Math.hypot(player.x - victima.x, player.y - victima.y, player.z - victima.z),
       cabeza: esCabeza
     }; // Cerramos el contenedor objeto datosEmpuje
@@ -999,6 +1000,7 @@ export class ZombieRoom extends DurableObject {
     // Abrimos llamada al camino común de daño (combo, Ammo Packs, muerte y fin de ronda)
     this.aplicarDanioAZombie(socket, player, victima, danio, {
       arma: armaAtacante.id,
+      perdigones: perdigonesQuePegaron,
       cabeza: esCabeza,
       dx,
       dy,
@@ -1023,6 +1025,7 @@ export class ZombieRoom extends DurableObject {
       hp: victima.hp,
       dmg: danio,
       isHeadshot: Boolean(opciones.cabeza),
+      pellets: opciones.perdigones > 1 ? opciones.perdigones : undefined, // perdigones que pegaron (el cliente escala el empuje)
       fire: Boolean(opciones.fuego),
       dx: opciones.dx || 0,
       dy: opciones.dy || 0,
