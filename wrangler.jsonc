@@ -29,7 +29,10 @@
       "tag": "v1",
       "new_sqlite_classes": ["ZombieRoom"]
     }
-  ]
+  ],
   // Cierra migraciones
+
+  // Bloque requerido por "wrangler preview" (Workers Builds de ramas que no son main)
+  "previews": {}
 }
 // Cierra objeto principal de configuración
