@@ -188,6 +188,29 @@ export const CATALOGO_ARMAS = {
     minLevel: 1
   }, // Cerramos el contenedor objeto deagle
 
+  // Abrimos el contenedor objeto de la escopeta superpuesta calibre .410 (slot primario).
+  // No tiene modelos .gltf: en primera persona se construye por código (js/motor/escopeta-procedural.js del cliente).
+  // Dispara "perdigones" balas por tiro; damage/headshotDamage son por perdigón y el servidor topa cuántos cuentan.
+  superpuesta410: {
+    id: "superpuesta410",
+    nombre: "BERETTA 686 SILVER PIGEON I",
+    slot: "primary",
+    familiaAnim: "shotgun",
+    procedural: "superpuesta", // modelo procedural de primera persona que usa el cliente
+    damage: 24,
+    headshotDamage: 52,
+    perdigones: 8,             // perdigones por disparo
+    dispersion: 0.052,         // radio del cono de perdigones (radianes) desde la cadera
+    magSize: 2,                // dos cañones: un tiro por cañón
+    resMax: 32,
+    fireRate: 0.26,
+    reloadTime: 2.4,
+    auto: false,
+    recoilMult: 2.4,
+    calibre: "DOBLE · CAL. 410",
+    minLevel: 1
+  }, // Cerramos el contenedor objeto superpuesta410
+
   // Abrimos el contenedor objeto de la Granada de Fuego (slot granada). No dispara: se sostiene el clic para sacar el
   // seguro y al soltar se tira. El servidor simula el vuelo con la colisión del mapa y prende fuego a los zombies
   fuego: {
