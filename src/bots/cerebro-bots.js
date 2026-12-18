@@ -68,6 +68,13 @@ export const AJUSTES_BOTS = {
   probAlma: { novato: 0.35, experimentado: 0.5, experto: 0.65 },      // a nivel 2 algunos eligen a Alma Wade (rápida)
   probEnfermera: { novato: 0.35, experimentado: 0.5, experto: 0.65 }, // a nivel 3 algunos eligen la Enfermera
   probFat: { novato: 0.35, experimentado: 0.5, experto: 0.65 },       // a nivel 5 algunos eligen al Zombie Gordo (Fatout)
+  // --- Escopeta superpuesta (se desbloquea por nivel): arma de corto alcance
+  armaEscopeta: "superpuesta410",
+  probEscopeta: { novato: 0.3, experimentado: 0.4, experto: 0.5 },    // al desbloquearla algunos la toman como principal
+  escopetaSacar: 380,      // con el zombie más cerca que esto vuelve a la escopeta
+  escopetaGuardar: 560,    // más lejos que esto la guarda y saca la Desert (el novato tarda más en darse cuenta)
+  escopetaMaxTiro: 900,    // sin Desert, más lejos que esto ni gasta cartuchos (el novato sí)
+  radioBlanco: 15,         // radio aproximado del cuerpo de un zombie para contar perdigones que pegan
   cubrirseRegenSeg: [3, 5],   // la que regenera se queda más tiempo a cubierto (se cura mientras espera)
   // --- Tanda 3: tácticas de zombies (solo experimentados y expertos; el Nemesis tiene las suyas)
   cubiertaRadio: 320,         // hasta dónde buscan un lugar fuera de la vista de los humanos
@@ -521,13 +528,19 @@ export class GestorBotsZP {
     cerebro.recargandoArma = null;
     // Armas: cargadores llenos y en la mano el arma que prefiere este bot
     const p = cerebro.player;
-    cerebro.municion = { ak47: obtenerArmaServidor("ak47").magSize || 30, deagle: obtenerArmaServidor("deagle").magSize || 7 };
+    // Al empezar la ronda revisa si ya desbloqueó la escopeta (puede pasar a ser su arma principal)
+    this.revisarArmaNivel(cerebro);
     // Reserva igual que un jugador: finita en modo "normal", infinita en "reserva" y en "cargador"
     const modoMunicion = (CONFIG_MUNICION && CONFIG_MUNICION.modo) || "reserva";
-    cerebro.reserva = {
-      ak47: modoMunicion === "normal" ? (obtenerArmaServidor("ak47").resMax || 90) : Infinity,
-      deagle: modoMunicion === "normal" ? (obtenerArmaServidor("deagle").resMax || 35) : Infinity
-    }; // Cerramos el contenedor objeto reserva
+    cerebro.municion = {};
+    cerebro.reserva = {};
+    // Abrimos bucle: cargadores llenos y reserva para cada arma que puede llevar un bot
+    for (const id of ["ak47", "deagle", AJUSTES_BOTS.armaEscopeta]) {
+      const a = obtenerArmaServidor(id);
+      if (!a || a.id !== id) continue;
+      cerebro.municion[id] = a.magSize || 30;
+      cerebro.reserva[id] = modoMunicion === "normal" ? (a.resMax || 90) : Infinity;
+    } // Cerramos bucle de armas
     cerebro.recargandoHasta = 0; cerebro.cambioHasta = 0;
     cerebro.arma = cerebro.perfil.principal;
     if (esRolHumano(p.role)) {
@@ -780,6 +793,8 @@ export class GestorBotsZP {
         }
         // Al llegar a nivel 3 algunos bots eligen la Enfermera (una sola vez por bot)
         this.revisarClaseZombie(socketFalso, cerebro);
+        // Si sube de nivel en plena ronda puede adoptar la escopeta (la saca cuando esté tranquilo)
+        this.revisarArmaNivel(cerebro);
         if (ahora < cerebro.afkHasta) {
           cerebro.mirar = null; cerebro.directo = null; cerebro.quieto = true; cerebro.objetivo = null;
         } else {
@@ -1404,6 +1419,23 @@ export class GestorBotsZP {
     this.estadisticas.rutas.caminosDeCampo++;
   } // Cerramos método entregarDesdeCampo
 
+  // Abrimos método: al desbloquear la escopeta (por nivel) el bot decide una sola vez si la adopta como principal
+  revisarArmaNivel(cerebro) {
+    if (cerebro.escopetaDecidida) return;
+    const id = AJUSTES_BOTS.armaEscopeta;
+    const escopeta = obtenerArmaServidor(id);
+    if (!escopeta || escopeta.id !== id) return;
+    const p = cerebro.player;
+    const nivel = p.level || 1;
+    if (nivel < (escopeta.minLevel || 1)) return;
+    cerebro.escopetaDecidida = true;
+    if (Math.random() < (AJUSTES_BOTS.probEscopeta[cerebro.perfil.clase] || 0.4)) {
+      cerebro.perfil.principal = id;
+      console.log(`[BOT] ${p.name} eligió la escopeta (nivel ${nivel})`);
+      this.evento("eligio_escopeta");
+    }
+  } // Cerramos método revisarArmaNivel
+
   // Abrimos método: al llegar a nivel 2/3/5 el bot decide a lo sumo 1 clase por tick (evita doble broadcast en saltos de nivel)
   revisarClaseZombie(socketFalso, cerebro) {
     const p = cerebro.player;
@@ -2024,7 +2056,14 @@ export class GestorBotsZP {
     this.sala.broadcast({ type: "weapon_switch", id: p.id, weapon: id, slot: arma.slot }, socketFalso);
   } // Cerramos método cambiarArma
 
-  // Abrimos método: decide cuándo sacar la Desert, cuándo volver al AK y cuándo recargar
+  // Abrimos método: la otra arma que lleva encima (principal + Desert; si la principal es la Desert, el AK)
+  armaAlterna(cerebro, id) {
+    const principal = cerebro.perfil.principal;
+    if (id === "deagle") return principal === "deagle" ? "ak47" : principal;
+    return "deagle";
+  } // Cerramos método armaAlterna
+
+  // Abrimos método: decide cuándo sacar la Desert, cuándo volver al arma principal y cuándo recargar
   manejarArmas(socketFalso, cerebro, objetivo, ahora) {
     const p = cerebro.player;
     if (!p.stats || !p.stats.hasWeapon || ahora < cerebro.cambioHasta || ahora < cerebro.recargandoHasta) return;
@@ -2035,8 +2074,8 @@ export class GestorBotsZP {
       cerebro.umbralRecarga = azar(0.4, 0.7);
     }
     const principal = cerebro.perfil.principal;
-    const otra = principal === "ak47" ? "deagle" : "ak47";
-    const otraEnMano = cerebro.arma === "ak47" ? "deagle" : "ak47";
+    const otraEnMano = this.armaAlterna(cerebro, cerebro.arma);
+    const escopeta = AJUSTES_BOTS.armaEscopeta;
     // Arma en mano sin balas ni reserva (modo "normal"): cualquier clase y a cualquier distancia saca la otra si tiene
     // Abrimos condicional: arma vacía del todo y la otra con balas
     if (this.sinMunicion(cerebro, cerebro.arma) && !this.sinMunicion(cerebro, otraEnMano)) {
@@ -2053,9 +2092,23 @@ export class GestorBotsZP {
         cerebro.volverPrincipalEn = ahora + azar(3, 6);
         return;
       }
+      // Escopeta: es de corto alcance. Lejos saca la Desert; cuando el zombie se acerca vuelve a la escopeta
+      if (principal === escopeta) {
+        const novato = cerebro.perfil.clase === "novato";
+        const guardar = AJUSTES_BOTS.escopetaGuardar * (novato ? 1.5 : 1);
+        if (cerebro.arma === escopeta && objetivo.d > guardar && (cerebro.municion.deagle || 0) > 0) {
+          this.cambiarArma(socketFalso, cerebro, "deagle", ahora);
+          cerebro.volverPrincipalEn = ahora + azar(0.8, 1.6);
+          return;
+        }
+        if (cerebro.arma === "deagle" && objetivo.d < AJUSTES_BOTS.escopetaSacar && ahora >= cerebro.volverPrincipalEn && (cerebro.municion[escopeta] || 0) > 0) {
+          this.cambiarArma(socketFalso, cerebro, escopeta, ahora);
+          return;
+        }
+      } // Cerramos condicional de escopeta
       // Se quedó sin balas con el zombie encima: cambia en vez de recargar (el novato no: recarga ahí nomás)
-      if (cerebro.perfil.cambiaRapido && cerebro.municion[cerebro.arma] <= 0 && objetivo.d < 600 && cerebro.municion[cerebro.arma === "ak47" ? "deagle" : "ak47"] > 0) {
-        this.cambiarArma(socketFalso, cerebro, cerebro.arma === "ak47" ? "deagle" : "ak47", ahora);
+      if (cerebro.perfil.cambiaRapido && cerebro.municion[cerebro.arma] <= 0 && objetivo.d < 600 && cerebro.municion[otraEnMano] > 0) {
+        this.cambiarArma(socketFalso, cerebro, otraEnMano, ahora);
         cerebro.volverPrincipalEn = ahora + azar(4, 8);
         return;
       }
@@ -2148,13 +2201,18 @@ export class GestorBotsZP {
     if (cuantosLibres === 0) return;
 
     const arma = obtenerArmaServidor(cerebro.arma);
+    const perdigones = Math.max(1, Math.floor(Number(arma.perdigones) || 1));
+    const esEscopeta = perdigones > 1;
+    // Con la escopeta no gasta cartuchos en un zombie lejano (el novato sí, total "algo le pega")
+    if (esEscopeta && cerebro.perfil.clase !== "novato" && distEnemigo > AJUSTES_BOTS.escopetaMaxTiro) return;
     // En modo "cargador" el cargador nunca baja (como zp_human_unlimited_ammo para el cargador)
     if (!(CONFIG_MUNICION && CONFIG_MUNICION.modo === "cargador")) cerebro.municion[cerebro.arma]--;
     const balaEnRafaga = ++cerebro.balasRafaga;
     const esPistola = arma.id === "deagle";
     // Cadencia "humana": nadie aprieta al ritmo perfecto del arma; con la Desert aún menos
-    cerebro.proximoDisparo = ahora + (arma.fireRate || 0.1) * cerebro.perfil.gatillo * (esPistola ? azar(1.3, 2.3) : azar(1, 1.3));
-    if (!esPistola && cerebro.balasRafaga >= cerebro.largoRafaga) {
+    cerebro.proximoDisparo = ahora + (arma.fireRate || 0.1) * cerebro.perfil.gatillo * (esPistola ? azar(1.3, 2.3) : esEscopeta ? azar(1.4, 2.6) : azar(1, 1.3));
+    if (esEscopeta) cerebro.balasRafaga = 0; // la escopeta no hace ráfagas: tiro a tiro
+    if (!esPistola && !esEscopeta && cerebro.balasRafaga >= cerebro.largoRafaga) {
       cerebro.balasRafaga = 0;
       cerebro.largoRafaga = entero(cerebro.perfil.rafaga[0], cerebro.perfil.rafaga[1]);
       cerebro.proximoDisparo = ahora + entre(cerebro.perfil.pausaRafaga);
@@ -2167,7 +2225,7 @@ export class GestorBotsZP {
     }
     // Retroceso visual realista en la mira del bot al disparar (se nota al espectearlo)
     if (cerebro.mira) {
-      const kRec = esPistola ? 1.45 : 1.0;
+      const kRec = esEscopeta ? 2.4 : esPistola ? 1.45 : 1.0;
       cerebro.mira.retroPitch = Math.min(0.18, (cerebro.mira.retroPitch || 0) + azar(0.016, 0.032) * kRec);
       cerebro.mira.retroYaw = Math.max(-0.12, Math.min(0.12, (cerebro.mira.retroYaw || 0) + azar(-0.020, 0.020) * kRec));
     }
@@ -2178,6 +2236,7 @@ export class GestorBotsZP {
     const t = Math.min(1, distEnemigo / 2000);
     let prob = (AJUSTES_BOTS.punteriaCerca + (AJUSTES_BOTS.punteriaLejos - AJUSTES_BOTS.punteriaCerca) * t) * cerebro.perfil.punteria;
     if (esPistola) prob *= 1.15;
+    if (esEscopeta) prob *= 1.35; // la nube de perdigones perdona errores de puntería
     if (balaEnRafaga > 4) prob *= 0.8; // el retroceso abre la ráfaga (incluida la última bala)
     if (!cerebro.quieto) prob *= 0.7;
     if (!cerebro.est.enSuelo) prob *= 0.5;                       // saltando no se apunta bien
@@ -2204,6 +2263,26 @@ export class GestorBotsZP {
       const soloCabeza = libres[0] && cuantosLibres === 1;
       const cabeza = libres[0] && (soloCabeza || Math.random() < cerebro.perfil.probCabeza * (esPistola ? 1.4 : 1));
       this.anotar(cerebro, "aciertos");
+      // Escopeta: la nube se abre con la distancia; cuenta cuántos perdigones entran en el cuerpo del zombie
+      if (esEscopeta) {
+        const abertura = Math.max(1, distEnemigo * (Number(arma.dispersion) || 0.05));
+        // Si solo asoma la cabeza, el blanco es mucho más chico (pegan menos perdigones)
+        const radio = AJUSTES_BOTS.radioBlanco * (soloCabeza ? 0.45 : 1);
+        const fraccion = Math.min(1, Math.pow(radio / abertura, 2));
+        let enCabeza = 0, enCuerpo = 0;
+        // Abrimos bucle: cada perdigón pega o no según la fracción de la nube que cubre el blanco
+        for (let i = 0; i < perdigones; i++) {
+          if (Math.random() >= fraccion) continue;
+          if (libres[0] && (soloCabeza || Math.random() < cerebro.perfil.probCabeza)) enCabeza++;
+          else enCuerpo++;
+        } // Cerramos bucle de perdigones
+        if (enCabeza + enCuerpo === 0) return;
+        if (enCabeza) this.anotar(cerebro, "cabezas");
+        this.sala.procesarImpactoPerdigones(socketFalso, p, {
+          impactos: [{ targetId: enemigo.jugador.id, cuerpo: enCuerpo, cabeza: enCabeza, dx: (posEnemigo[0] - yo[0]) / largo, dy: 0, dz: -(posEnemigo[1] - yo[1]) / largo }]
+        });
+        return;
+      } // Cerramos condicional de escopeta
       if (cabeza) this.anotar(cerebro, "cabezas");
       this.sala.procesarImpactoBala(socketFalso, p, {
         targetId: enemigo.jugador.id,

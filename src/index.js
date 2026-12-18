@@ -906,27 +906,72 @@ export class ZombieRoom extends DurableObject {
 
   // Abrimos el método que valida una bala de un Humano contra un Zombie/Nemesis (personas y bots)
   procesarImpactoBala(socket, player, msg) {
-    if (this.roundState !== "PLAYING" || !esRolHumano(player.role) || !player.alive) return;
+    // Validamos la víctima antes de consumir la cadencia del tirador (igual que antes de los perdigones)
+    // Las escopetas mandan sus perdigones en "shoot_pellets"; un "shoot_hit" suelto vale un solo perdigón
     const victima = this.buscarJugadorPorId(msg.targetId);
     if (!victima || !victima.alive || !esRolZombie(victima.role)) return;
+    const armaAtacante = this.validarDisparoHumano(player);
+    if (!armaAtacante) return;
+    const esCabeza = !!msg.isHeadshot;
+    this.aplicarImpactoBala(socket, player, victima, armaAtacante, {
+      cuerpo: esCabeza ? 0 : 1,
+      cabeza: esCabeza ? 1 : 0,
+      dx: msg.dx,
+      dy: msg.dy,
+      dz: msg.dz
+    }); // Cerramos llamada a aplicarImpactoBala
+  } // Cerramos el método procesarImpactoBala
 
-    // Calculamos el daño aplicando el multiplicador de daño del rol/mejoras del atacante (rechazamos granadas)
+  // Abrimos el método que valida un tiro de escopeta: todos los perdigones de un disparo llegan en un solo paquete
+  // msg.impactos = [{ targetId, cuerpo, cabeza, dx, dy, dz }] (cuerpo/cabeza = cuántos perdigones pegaron ahí)
+  procesarImpactoPerdigones(socket, player, msg) {
+    if (!Array.isArray(msg.impactos) || msg.impactos.length === 0) return;
+    const armaAtacante = this.validarDisparoHumano(player);
+    if (!armaAtacante) return;
+    // Tope de perdigones por disparo según el catálogo (un arma sin "perdigones" cuenta como bala única)
+    let restantes = Math.max(1, Math.floor(Number(armaAtacante.perdigones) || 1));
+    const yaGolpeados = new Set();
+    // Abrimos bucle sobre cada víctima del disparo (como mucho tantas víctimas como perdigones)
+    for (const impacto of msg.impactos.slice(0, restantes)) {
+      if (restantes <= 0 || !impacto || yaGolpeados.has(impacto.targetId)) continue;
+      const victima = this.buscarJugadorPorId(impacto.targetId);
+      if (!victima || !victima.alive || !esRolZombie(victima.role)) continue;
+      yaGolpeados.add(impacto.targetId);
+      // Recortamos los conteos a enteros válidos sin pasarnos de los perdigones que quedan
+      const cabeza = Math.min(restantes, Math.max(0, Math.floor(Number(impacto.cabeza) || 0)));
+      const cuerpo = Math.min(restantes - cabeza, Math.max(0, Math.floor(Number(impacto.cuerpo) || 0)));
+      if (cabeza + cuerpo <= 0) continue;
+      restantes -= cabeza + cuerpo;
+      this.aplicarImpactoBala(socket, player, victima, armaAtacante, { cuerpo, cabeza, dx: impacto.dx, dy: impacto.dy, dz: impacto.dz });
+    } // Cerramos bucle de víctimas
+  } // Cerramos el método procesarImpactoPerdigones
+
+  // Abrimos el método que valida que un Humano puede disparar ahora (ronda, rol, arma, cadencia y recarga).
+  // Devuelve el arma usada o null si el disparo se rechaza
+  validarDisparoHumano(player) {
+    if (this.roundState !== "PLAYING" || !esRolHumano(player.role) || !player.alive) return null;
+    // Rechazamos granadas y armas sin daño
     const armaAtacante = obtenerArmaServidor(player.weapon);
-    if (!armaAtacante || armaAtacante.tipo === "granada" || !(armaAtacante.damage > 0)) return;
+    if (!armaAtacante || armaAtacante.tipo === "granada" || !(armaAtacante.damage > 0)) return null;
 
     // Validamos cadencia mínima y que no esté recargando (para evitar ráfagas alteradas)
     const ahoraSeg = Date.now() / 1000;
     if (!player.bot) {
-      if (player.recargandoHasta && ahoraSeg < player.recargandoHasta - 0.15) return;
+      if (player.recargandoHasta && ahoraSeg < player.recargandoHasta - 0.15) return null;
       const cadenciaMin = (armaAtacante.fireRate || 0.08) * 0.65;
-      if (player.ultimoHitBalaEn && (ahoraSeg - player.ultimoHitBalaEn) < cadenciaMin) return;
+      if (player.ultimoHitBalaEn && (ahoraSeg - player.ultimoHitBalaEn) < cadenciaMin) return null;
       player.ultimoHitBalaEn = ahoraSeg;
     } // Cerramos validación de cadencia y recarga
+    return armaAtacante;
+  } // Cerramos el método validarDisparoHumano
 
+  // Abrimos el método que aplica a una víctima los perdigones/balas que le pegaron (empuje de bot + daño)
+  // golpe = { cuerpo, cabeza, dx, dy, dz }
+  aplicarImpactoBala(socket, player, victima, armaAtacante, golpe) {
     // Normalizamos la dirección del impacto (evita empujones infinitos o NaN en la víctima)
-    let dx = Number(msg.dx) || 0;
-    let dy = Number(msg.dy) || 0;
-    let dz = Number(msg.dz) || 0;
+    let dx = Number(golpe.dx) || 0;
+    let dy = Number(golpe.dy) || 0;
+    let dz = Number(golpe.dz) || 0;
     const largoDir = Math.hypot(dx, dy, dz);
     if (Number.isFinite(largoDir) && largoDir > 1e-4) {
       dx /= largoDir; dy /= largoDir; dz /= largoDir;
@@ -934,15 +979,17 @@ export class ZombieRoom extends DurableObject {
       dx = 0; dy = 0; dz = 0;
     } // Cerramos normalización de dirección de impacto
 
-    const esCabeza = !!msg.isHeadshot;
+    const esCabeza = golpe.cabeza > 0;
     const multDanio = (player.stats && player.stats.damageMult) ? player.stats.damageMult : 1.0;
-    const danioBase = esCabeza ? armaAtacante.headshotDamage : armaAtacante.damage;
+    const danioBase = golpe.cuerpo * armaAtacante.damage + golpe.cabeza * armaAtacante.headshotDamage;
     const danio = Math.round(danioBase * multDanio);
+    const perdigonesQuePegaron = golpe.cuerpo + golpe.cabeza;
 
     // Si la víctima es un bot, la bala lo empuja hacia atrás como a un zombie de verdad
-    // Abrimos el contenedor objeto con lo que define la fuerza del empuje (arma, distancia y si fue a la cabeza)
+    // Abrimos el contenedor objeto con lo que define la fuerza del empuje (arma, distancia y si fue a la cabeza).
+    // Con varios perdigones el empuje crece, pero menos que el daño (raíz cuadrada) para no mandarlo volando
     const datosEmpuje = {
-      danioArma: armaAtacante.damage || 48,
+      danioArma: (armaAtacante.damage || 48) * Math.sqrt(perdigonesQuePegaron) * (perdigonesQuePegaron > 1 ? 1.25 : 1),
       distanciaMundo: Math.hypot(player.x - victima.x, player.y - victima.y, player.z - victima.z),
       cabeza: esCabeza
     }; // Cerramos el contenedor objeto datosEmpuje
@@ -957,7 +1004,7 @@ export class ZombieRoom extends DurableObject {
       dy,
       dz
     }); // Cerramos llamada a aplicarDanioAZombie
-  } // Cerramos el método procesarImpactoBala
+  } // Cerramos el método aplicarImpactoBala
 
   // Abrimos el método común de daño a un Zombie/Nemesis (balas y fuego).
   // "socket"/"atacante" pueden ser null (por ejemplo, el que tiró la granada se fue): el daño se aplica igual pero
@@ -1630,6 +1677,12 @@ export class ZombieRoom extends DurableObject {
           this.procesarImpactoBala(server, player, msg);
           return;
         } // Cerramos condicional 'shoot_hit'
+
+        // Abrimos condicional 'shoot_pellets': todos los perdigones de un tiro de escopeta en un solo paquete
+        if (msg.type === "shoot_pellets") {
+          this.procesarImpactoPerdigones(server, player, msg);
+          return;
+        } // Cerramos condicional 'shoot_pellets'
 
       // Abrimos condicional 'zombie_swing': reenvía el zarpazo de un bando Zombie/Nemesis vivo para animación y sonido 3D
         if (msg.type === "zombie_swing") {
