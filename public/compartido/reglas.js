@@ -197,16 +197,17 @@ export const CATALOGO_ARMAS = {
     slot: "primary",
     familiaAnim: "shotgun",
     procedural: "superpuesta", // modelo procedural de primera persona que usa el cliente
-    damage: 24,
-    headshotDamage: 52,
+    damage: 55,                // por perdigón: a quemarropa 8 × 55 = 440 (con 2 cartuchos tiene que rendir como el AK)
+    headshotDamage: 120,
     perdigones: 8,             // perdigones por disparo
+    empujePorDisparo: 3,       // empuje de un disparo con todos los perdigones adentro (1 = una bala de AK-47)
     dispersion: 0.052,         // radio del cono de perdigones (radianes) desde la cadera
     magSize: 2,                // dos cañones: un tiro por cañón
     resMax: 32,
     fireRate: 0.26,
     reloadTime: 2.4,
     auto: false,
-    recoilMult: 2.4,
+    recoilMult: 2.4,           // la patada extra de la escopeta la suma su modelo procedural en el cliente
     calibre: "DOBLE · CAL. 410",
     minLevel: 2
   }, // Cerramos el contenedor objeto superpuesta410
@@ -410,6 +411,19 @@ export const CLASE_HUMANO_DEFAULT_ID = "humano_clasico";
 export const CLASE_ZOMBIE_DEFAULT_ID = "zombie_clasico";
 
 // Abrimos la función auxiliar que devuelve la configuración de un arma válida del catálogo
+// Abrimos función compartida (servidor y cliente): cuánto empuja un impacto, en "balas de referencia" (la AK-47 = 1).
+// Armas comunes: proporcional al daño. Escopeta: el disparo entero vale "empujePorDisparo" y baja con la raíz de la
+// fracción de perdigones que pegaron (de lejos, menos perdigones = menos empuje)
+export function multiplicadorEmpujeArma(arma, perdigonesQuePegaron = 1, danioReferencia = 48) {
+  if (!arma) return 1;
+  const total = Math.max(1, Math.floor(Number(arma.perdigones) || 1));
+  if (total > 1 && arma.empujePorDisparo > 0) {
+    const n = Math.min(total, Math.max(1, perdigonesQuePegaron));
+    return arma.empujePorDisparo * Math.sqrt(n / total);
+  } // Cerramos condicional de escopeta
+  return (arma.damage || danioReferencia) / danioReferencia;
+} // Cerramos función multiplicadorEmpujeArma
+
 export function obtenerArma(armaId) {
   return (typeof armaId === "string" && Object.prototype.hasOwnProperty.call(CATALOGO_ARMAS, armaId))
     ? CATALOGO_ARMAS[armaId]
