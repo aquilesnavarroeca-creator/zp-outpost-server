@@ -4,9 +4,10 @@
 // === INICIO: Constantes globales de sala y progresión ===
 // Abrimos el contenedor objeto CONFIG_SALA con los tiempos y reglas globales de la sala
 export const CONFIG_SALA = {
+  mapa: "zm_outpost",      // Mapa de la sala: lo usan el scoreboard y la red de caminos de los bots (ver DATOS_NAV_POR_MAPA en src/bots/cerebro-bots.js)
   maxPlayers: 32,
   minPlayersToStart: 2,
-  cantidadBots: 20,        // Bots del servidor (Humanos/Zombies/Nemesis). 0 = sin bots. Juegan en zm_outpost
+  cantidadBots: 20,        // Bots del servidor (Humanos/Zombies/Nemesis). 0 = sin bots. Juegan en CONFIG_SALA.mapa
   prepSeconds: 10,
   roundSeconds: 120,
   roundEndPauseSeconds: 5,
@@ -178,7 +179,7 @@ export function calcularStatsJugador(player, opciones = {}) {
     speedMult *= (claseZ.speedMult || 1.0) * (1 + (mejoras.zombieSpeed || 0) * 0.04);
     gravityMult *= (claseZ.gravityMult || 1.0) * Math.max(0.70, 1 - (mejoras.zombieGravity || 0) * 0.05);
     knockbackMult *= (claseZ.knockbackMult || 1.0) * Math.max(0.45, 1 - (mejoras.zombieKnockback || 0) * 0.12);
-    // Regeneración: la mejora comprada (15 por nivel) + la propia de la clase (Enfermera: 1,5% de su vida inicial)
+    // Regeneración: la mejora comprada (15 por nivel) + la propia de la clase (Enfermera: 1,5% de su vida máxima, mejoras de vida incluidas)
     regenPerSec = (mejoras.zombieRegen || 0) * 15 + maxHp * (claseZ.regenPct || 0);
   } else if (rol === ROLES.NEMESIS) {
     const humanosPresentes = Math.max(1, opciones.humanCount || 1);

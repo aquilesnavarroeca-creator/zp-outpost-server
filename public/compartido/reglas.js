@@ -358,7 +358,7 @@ export const CLASES_ZOMBIES = {
     speedMult: 1.0,
     gravityMult: 1.0,
     knockbackMult: 1.0,
-    regenPct: 0.015, // regenera el 1,5% de su vida inicial por segundo
+    regenPct: 0.015, // regenera el 1,5% de su vida máxima (mejoras incluidas) por segundo
     minLevel: 3
   }, // Cerramos el contenedor objeto zombie_enfermera
 

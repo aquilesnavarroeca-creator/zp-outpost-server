@@ -3,10 +3,16 @@
 // Se mueven con la misma física de CS 1.6 que el cliente y siguen la red de caminos del mapa.
 // Para que parezcan personas: cada bot tiene su "perfil" (reflejos, puntería, torpeza...), solo sabe lo que ve
 // u oye (nada de ver a través de las paredes), cambia de arma y a veces se equivoca en los saltos.
-import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, CONFIG_MUNICION, CLASES_ZOMBIES_SERVIDOR } from "../config.js";
+import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, CONFIG_MUNICION, CLASES_ZOMBIES_SERVIDOR, CONFIG_SALA } from "../config.js";
 import { simularMovimientoCS, tocaEscaleraBsp } from "./colision-bsp.js";
 import { crearNavegacionBots } from "./navegacion.js";
 import { DATOS_MAPA_ZM_OUTPOST } from "./mapa-zm_outpost.js";
+
+// Red de caminos de cada mapa que pueden jugar los bots. Para sumar uno (ej. zm_fox) importá su archivo
+// mapa-*.js y agregalo acá: solo se importan los que se usan porque cada uno pesa ~1 MB en el Worker
+const DATOS_NAV_POR_MAPA = {
+  zm_outpost: DATOS_MAPA_ZM_OUTPOST
+}; // Cerramos el contenedor objeto DATOS_NAV_POR_MAPA
 
 // === INICIO: Ajustes de los bots ===
 // Abrimos el contenedor objeto AJUSTES_BOTS (podés tocar estos valores para hacerlos más fáciles o difíciles)
@@ -274,7 +280,15 @@ export class GestorBotsZP {
 
   // Abrimos método: la navegación se arma la primera vez que se necesita
   navegacion() {
-    if (!this.nav) this.nav = crearNavegacionBots(DATOS_MAPA_ZM_OUTPOST);
+    if (!this.nav) {
+      let datos = DATOS_NAV_POR_MAPA[CONFIG_SALA.mapa];
+      // Abrimos condicional: sin red de caminos para el mapa configurado usamos la de zm_outpost y avisamos
+      if (!datos) {
+        console.warn(`[BOT] No hay red de caminos para "${CONFIG_SALA.mapa}": los bots usan la de zm_outpost`);
+        datos = DATOS_MAPA_ZM_OUTPOST;
+      } // Cerramos condicional de mapa sin datos
+      this.nav = crearNavegacionBots(datos);
+    }
     return this.nav;
   } // Cerramos método navegacion
 
@@ -472,7 +486,9 @@ export class GestorBotsZP {
   } // Cerramos método alCambiarRol
 
   // Abrimos método: pone al bot en un spawn al azar del mapa (inicio de ronda o respawn de zombie)
-  reubicar(cerebro, esRespawn = false) {
+  // soloRescate = true: el bot se cayó del mapa en plena ronda; solo lo devolvemos a un spawn
+  // sin volver a sortear AFK, recargar munición ni regalarle chaleco
+  reubicar(cerebro, esRespawn = false, soloRescate = false) {
     const nav = this.navegacion();
     // Al teletransportarse, cualquier camino pedido desde la posición vieja ya no sirve
     this.olvidarRutas(cerebro);
@@ -501,7 +517,7 @@ export class GestorBotsZP {
     e.enSuelo = false; e.agachado = nav.esAgachado(nodo); e.agachadoReal = nav.esAgachado(nodo);
     cerebro.camino = []; cerebro.nodoPrevio = nodo; cerebro.repensarEn = 0; cerebro.tramoFisico = null;
     // El sorteo de AFK corre al iniciar ronda, no cada vez que un zombie revive
-    if (!esRespawn) {
+    if (!esRespawn && !soloRescate) {
       cerebro.afkEn = Math.random() < AJUSTES_BOTS.probAFK * cerebro.perfil.errores ? Date.now() / 1000 + azar(15, 90) : Infinity;
     }
     cerebro.posLibre = null;
@@ -517,10 +533,16 @@ export class GestorBotsZP {
     cerebro.filaAccion = null; cerebro.filaHasta = 0; cerebro.filaSeg = 0;
     cerebro.prefiereSueltosHasta = 0; cerebro.proximaCubierta = 0;
     if (cerebro.trabas) cerebro.trabas.clear();
+    const p = cerebro.player;
+    // En un rescate conserva sus armas, munición y chaleco tal como estaban
+    if (soloRescate) {
+      p.yaw = azar(-Math.PI, Math.PI);
+      this.escribirPosicion(cerebro);
+      return;
+    } // Cerramos condicional de rescate
     cerebro.umbralRecarga = azar(0.4, 0.7);
     cerebro.recargandoArma = null;
     // Armas: cargadores llenos y en la mano el arma que prefiere este bot
-    const p = cerebro.player;
     cerebro.municion = { ak47: obtenerArmaServidor("ak47").magSize || 30, deagle: obtenerArmaServidor("deagle").magSize || 7 };
     // Reserva igual que un jugador: finita en modo "normal", infinita en "reserva" y en "cargador"
     const modoMunicion = (CONFIG_MUNICION && CONFIG_MUNICION.modo) || "reserva";
@@ -3721,7 +3743,7 @@ export class GestorBotsZP {
     }
     this.separarDeOtros(cerebro);
     if (est.enSuelo && !enEscaleraBot) this.asentarEnPiso(cerebro);
-    if (o[2] < -4000) this.reubicar(cerebro);
+    if (o[2] < -4000) this.reubicar(cerebro, false, true);
     this.escribirPosicion(cerebro);
   } // Cerramos método mover
 } // Cerramos la clase GestorBotsZP

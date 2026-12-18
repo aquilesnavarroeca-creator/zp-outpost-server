@@ -1315,7 +1315,7 @@ export class ZombieRoom extends DurableObject {
           }
           this.enviarASocket(server, {
             type: "scoreboard",
-            map: "zm_outpost",
+            map: CONFIG_SALA.mapa,
             maxPlayers: CONFIG_SALA.maxPlayers,
             mode: this.roundMode,
             state: this.roundState,
@@ -1526,9 +1526,14 @@ export class ZombieRoom extends DurableObject {
                 player.humanClass = claseH.id;
                 player.humanModel = claseH.modelId;
                 player.nextHumanClass = null;
-                if (esRolHumano(player.role)) {
+                const statsCambiadas = esRolHumano(player.role);
+                if (statsCambiadas) {
                   player.stats = calcularStatsJugador(player);
-                  if (player.alive && this.roundState !== "ROUND_END") player.hp = player.stats.maxHp;
+                  // Fuera de la ronda en juego, la clase nueva trae su vida y su chaleco completos
+                  if (player.alive && this.roundState !== "ROUND_END") {
+                    player.hp = player.stats.maxHp;
+                    player.armorHits = player.stats.maxArmorHits || 0;
+                  }
                 }
 
                 // Abrimos el contenedor objeto confirmacionClaseH
@@ -1539,7 +1544,11 @@ export class ZombieRoom extends DurableObject {
                   classId: claseH.id,
                   modelId: claseH.modelId
                 }; // Cerramos el contenedor objeto confirmacionClaseH
-                this.broadcast(confirmacionClaseH);
+                this.broadcast(confirmacionClaseH, server);
+                // Al que eligió le mandamos además sus stats, vida y chaleco nuevos para que su cliente no quede desfasado
+                this.enviarASocket(server, statsCambiadas
+                  ? { ...confirmacionClaseH, stats: player.stats, hp: player.hp, armorHits: player.armorHits || 0 }
+                  : confirmacionClaseH);
               } // Cerramos condicional de cambio diferido vs inmediato (Humano)
             } // Cerramos condicional de validación de clase humana
           } else if (msg.team === "zombie" && typeof msg.classId === "string" && Object.prototype.hasOwnProperty.call(CLASES_ZOMBIES_SERVIDOR, msg.classId)) {
