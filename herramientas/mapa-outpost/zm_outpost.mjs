@@ -1,5 +1,5 @@
 // zm_outpost.mjs — Diseño del mapa zm_outpost (puesto militar de noche) en bloques convexos.
-// Área jugable 1856 x 1056 unidades (≈25 % más que zm_fox_v2). Z arriba, piso principal en z = 0.
+// Área jugable 1856 x 1056 unidades. Z arriba, piso principal en z = 0.
 // Zonas: búnker de mando octogonal (con techo transitable), pasarela norte con rampas y puente al búnker,
 // túnel sur con trincheras y un nicho escondido, dos búnkeres de esquina, patios de contenedores (uno hueco),
 // barreras de hormigón, bloques ochavados y postes de luz.

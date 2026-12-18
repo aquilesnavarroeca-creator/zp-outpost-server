@@ -8,7 +8,7 @@ import { simularMovimientoCS, tocaEscaleraBsp } from "./colision-bsp.js";
 import { crearNavegacionBots } from "./navegacion.js";
 import { DATOS_MAPA_ZM_OUTPOST } from "./mapa-zm_outpost.js";
 
-// Red de caminos de cada mapa que pueden jugar los bots. Para sumar uno (ej. zm_fox) importá su archivo
+// Red de caminos de cada mapa que pueden jugar los bots. Para sumar uno importá su archivo
 // mapa-*.js y agregalo acá: solo se importan los que se usan porque cada uno pesa ~1 MB en el Worker
 const DATOS_NAV_POR_MAPA = {
   zm_outpost: DATOS_MAPA_ZM_OUTPOST

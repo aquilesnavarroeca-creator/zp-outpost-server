@@ -23,7 +23,7 @@ import { generarDatosMapaBots, armarArchivoMapaBots } from "./generar-mapa-bots.
 const caja = document.getElementById("log");
 const log = (texto) => { caja.textContent += texto + "\n"; console.log(texto); };
 const nombre = (new URLSearchParams(location.search).get("mapa") || "").replace(/[^\w-]/g, "");
-// Nombre del export: DATOS_MAPA_ZM_FOX_V2 para zm_fox_v2
+// Nombre del export: DATOS_MAPA_ZM_OUTPOST para zm_outpost
 const nombreExport = "DATOS_MAPA_" + nombre.toUpperCase().replace(/-/g, "_");
 
 window.estadoGenerador = { listo: false, error: null };
