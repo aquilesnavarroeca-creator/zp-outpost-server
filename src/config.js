@@ -4,7 +4,7 @@
 // === INICIO: Constantes globales de sala y progresión ===
 // Abrimos el contenedor objeto CONFIG_SALA con los tiempos y reglas globales de la sala
 export const CONFIG_SALA = {
-  mapa: "zm_outpost",      // Mapa de la sala: lo usan el scoreboard y la red de caminos de los bots (ver DATOS_NAV_POR_MAPA en src/bots/cerebro-bots.js)
+  mapa: MAPA_SALA,         // Lo define public/compartido/reglas.js (el cliente carga ese mismo mapa). Lo usan el scoreboard y los bots
   maxPlayers: 32,
   minPlayersToStart: 2,
   cantidadBots: 20,        // Bots del servidor (Humanos/Zombies/Nemesis). 0 = sin bots. Juegan en CONFIG_SALA.mapa
@@ -24,6 +24,7 @@ export const CONFIG_SALA = {
 // === INICIO: Roles, armas y clases (vienen del archivo compartido con el cliente) ===
 // La definición real vive en public/compartido/reglas.js: el cliente descarga ESE MISMO archivo desde el Worker.
 import {
+  MAPA_SALA,
   ROLES,
   STATS_BASE_POR_ROL,
   esRolZombie,

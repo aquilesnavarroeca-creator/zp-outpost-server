@@ -1214,6 +1214,7 @@ export class ZombieRoom extends DurableObject {
     const paqueteWelcome = {
       type: "welcome",
       id: player.id,
+      map: CONFIG_SALA.mapa,
       role: player.role,
       playerStats: player.stats,
       armorHits: player.armorHits,

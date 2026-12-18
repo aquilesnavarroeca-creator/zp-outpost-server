@@ -382,6 +382,10 @@ export const CLASES_ZOMBIES = {
 // === INICIO: Valores por defecto y funciones auxiliares ===
 
 // Identificadores por defecto usados como respaldo seguro al ingresar por primera vez
+// Mapa que juega la sala. El cliente lo lee de acá al arrancar y carga ESE mapa (no lo elige el jugador),
+// así todos ven el mismo mundo que los bots. Para cambiar de mapa alcanza con cambiar este valor.
+export const MAPA_SALA = "zm_outpost";
+
 export const ARMA_DEFAULT_ID = "ak47";
 export const CLASE_HUMANO_DEFAULT_ID = "humano_clasico";
 export const CLASE_ZOMBIE_DEFAULT_ID = "zombie_clasico";
