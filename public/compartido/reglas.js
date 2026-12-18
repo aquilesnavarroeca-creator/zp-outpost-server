@@ -208,7 +208,7 @@ export const CATALOGO_ARMAS = {
     auto: false,
     recoilMult: 2.4,
     calibre: "DOBLE · CAL. 410",
-    minLevel: 1
+    minLevel: 2
   }, // Cerramos el contenedor objeto superpuesta410
 
   // Abrimos el contenedor objeto de la Granada de Fuego (slot granada). No dispara: se sostiene el clic para sacar el
