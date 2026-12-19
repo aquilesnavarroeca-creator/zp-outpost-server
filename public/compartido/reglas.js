@@ -338,7 +338,18 @@ export const CLASES_HUMANOS = {
     speedMult: 1.0,
     gravityMult: 1.0,
     minLevel: 1
-  } // Cerramos el contenedor objeto humano_clasico
+  }, // Cerramos el contenedor objeto humano_clasico
+
+  // Abrimos la clase del soldado táctico (modelo propio con casco, máscara y chaleco porta-placas)
+  soldado_tactico: {
+    id: "soldado_tactico",
+    nombre: "Soldado Táctico",
+    modelId: "Soldado1out",
+    hp: 100,
+    speedMult: 1.0,
+    gravityMult: 1.0,
+    minLevel: 1
+  } // Cerramos el contenedor objeto soldado_tactico
 }; // Cerramos el contenedor objeto CLASES_HUMANOS
 
 // Abrimos el contenedor objeto CLASES_ZOMBIES
