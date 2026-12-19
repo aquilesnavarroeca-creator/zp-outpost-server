@@ -3,7 +3,7 @@
 // Se mueven con la misma física de CS 1.6 que el cliente y siguen la red de caminos del mapa.
 // Para que parezcan personas: cada bot tiene su "perfil" (reflejos, puntería, torpeza...), solo sabe lo que ve
 // u oye (nada de ver a través de las paredes), cambia de arma y a veces se equivoca en los saltos.
-import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, CONFIG_MUNICION, CLASES_ZOMBIES_SERVIDOR } from "../config.js";
+import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, CONFIG_MUNICION, CLASES_ZOMBIES_SERVIDOR, CLASES_HUMANOS_SERVIDOR } from "../config.js";
 import { simularMovimientoCS, tocaEscaleraBsp } from "./colision-bsp.js";
 import { crearNavegacionBots } from "./navegacion.js";
 import { DATOS_MAPA_ZM_OUTPOST } from "./mapa-zm_outpost.js";
@@ -309,6 +309,11 @@ export class GestorBotsZP {
       player.bot = true;
       player.name = nombre;
       player.botPingBase = 24 + Math.floor(Math.random() * 45);
+      // La mitad de los bots usa el soldado táctico para que se vea en partida
+      if (Math.random() < 0.5 && CLASES_HUMANOS_SERVIDOR.soldado_tactico) {
+        player.humanClass = CLASES_HUMANOS_SERVIDOR.soldado_tactico.id;
+        player.humanModel = CLASES_HUMANOS_SERVIDOR.soldado_tactico.modelId;
+      }
       const clase = this.siguienteClase();
       const cerebro = {
         player, perfil: crearPerfil(clase),
