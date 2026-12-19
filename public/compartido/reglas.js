@@ -195,7 +195,7 @@ export const CATALOGO_ARMAS = {
     id: "superpuesta410",
     nombre: "BERETTA 686 SILVER PIGEON I",
     slot: "primary",
-    familiaAnim: "ak47",       // postura de fusil al hombro (coincide con los ejes de mano medidos sobre p_ak47)
+    familiaAnim: "shotgun",    // ref_aim_shotgun de CS 1.6 (antes "ak47"; si un skin no la trae, usa carbine/rifle)
     procedural: "superpuesta", // modelo procedural de primera persona que usa el cliente
     damage: 55,                // por perdigón: a quemarropa 8 × 55 = 440 (con 2 cartuchos tiene que rendir como el AK)
     headshotDamage: 120,
