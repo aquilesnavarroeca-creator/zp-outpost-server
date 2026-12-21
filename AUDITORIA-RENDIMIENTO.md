@@ -254,7 +254,9 @@ R2 y R3 se midieron en partidas distintas: los milisegundos de una fila no se co
 
 ## 12. Resultados del lote 2
 
-En la rama `claude/wizardly-pascal-0lwxzg` del cliente, sobre `678254a` (lote 1, ya en `main`). Medido en local, sin placa de video.
+Publicado: `main` del cliente en `3566e13`, sobre `678254a` (lote 1). Medido en local, sin placa de video, salvo lo que dice producción.
+
+**Confirmado en producción:** los 24 `.gltf` viajan comprimidos, 13,27 MB en disco y 0,98 MB por la red (antes, sin comprimir). Las cabeceras de caché son las esperadas y los archivos publicados son idénticos a los probados.
 
 | Commit | Cambio | Antes | Después | Volver atrás |
 |---|---|---|---|---|
@@ -277,6 +279,5 @@ En la rama `claude/wizardly-pascal-0lwxzg` del cliente, sobre `678254a` (lote 1,
 
 **No probado**
 - La resolución automática en una placa y un monitor reales: la subida se probó con un simulador y con tiempos simulados en el navegador.
-- Que Cloudflare comprima los `.gltf` con el tipo nuevo. Hoy viajan sin comprimir (**MEDIDO** en producción).
 
 **Cuidado al subir cambios.** Con la caché larga, olvidarse de cambiar `VERSION_ARCHIVOS` deja a los jugadores con archivos viejos hasta 30 días (7 en mapas, 1 en sonidos).
