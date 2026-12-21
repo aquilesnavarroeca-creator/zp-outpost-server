@@ -251,3 +251,32 @@ R2 y R3 se midieron en partidas distintas: los milisegundos de una fila no se co
 - Jugar como Nemesis con el código nuevo (garra, bazooka, visión nocturna).
 - Granadas lanzadas a mano, menú de equipo, espectador y cambio de pestaña.
 - `zm_fox` y `zm_fox_v2` (no se tocaron mapas ni colisión).
+
+## 12. Resultados del lote 2
+
+En la rama `claude/wizardly-pascal-0lwxzg` del cliente, sobre `678254a` (lote 1, ya en `main`). Medido en local, sin placa de video.
+
+| Commit | Cambio | Antes | Después | Volver atrás |
+|---|---|---|---|---|
+| `3694d87` | E1. Remotos que arrancan desde quietos | Primer paso de 22,5 cm y 4 cuadros frenado (correcto: 7,7 cm) | 6,1 y después 7,7 cm parejo | Revertir |
+| `c75c3a2` | R8. Menú apagado en partida | 975 pintados y 488 recálculos de estilo en 8 s | 30 y 18 | Revertir |
+| `cb84da1` | R9. Aviso `normalScale` | 1 aviso | 0 | Revertir |
+| `6fa03a2` | R5a. La resolución vuelve a subir a 60 y 75 Hz | Simulado, pico de 20 s en 10 min: escala media 0,76 | 0,99, con los mismos 59 FPS | `window.SUBIR_AL_REFRESCO = false` |
+| `1d2de68` | R5b. No sube el MSAA al bajar la resolución | ALTO a 1,5x: 0,84 a 1,33 millones de muestras | 0,84 a 0,66 | Revertir |
+| `3566e13` | R6. Caché del navegador | Segunda visita: 308 pedidos | 4 | Borrar `public/_headers` |
+
+**Descartado: R7 (segunda compilación).** Quitarla baja los programas de 121 a 81, pero la carga no mejora: 8,0 a 9,0 s con ella y 8,4 a 9,3 s sin ella, 4 cargas alternadas de cada una. No se aplicó.
+
+**Se ve en pantalla (R5b).** Solo en pantallas de más de 1,25x y cuando la resolución automática ya bajó. En MEDIO los bordes quedan algo más duros: cambia el 0,94 % de los píxeles. En ALTO no se pudo comparar: el dibujado por software trata MSAA 2 como 4.
+
+**Comprobado**
+- Rondas completas y comienzo de la siguiente en ALTO, MEDIO y ULTRA, sin avisos en consola y con la memoria estable.
+- 0 shaders creados en partida. Reconexión en 2,1 s.
+- `zm_fox` y `zm_fox_v2` cargan y se puede entrar. `zm_fox_v2` da un 404 que ya existía: no tiene paquete moderno ni `.wad`.
+- Con la caché puesta, al subir una versión nueva se vuelve a bajar todo lo versionado.
+
+**No probado**
+- La resolución automática en una placa y un monitor reales: la subida se probó con un simulador y con tiempos simulados en el navegador.
+- Que Cloudflare comprima los `.gltf` con el tipo nuevo. Hoy viajan sin comprimir (**MEDIDO** en producción).
+
+**Cuidado al subir cambios.** Con la caché larga, olvidarse de cambiar `VERSION_ARCHIVOS` deja a los jugadores con archivos viejos hasta 30 días (7 en mapas, 1 en sonidos).
