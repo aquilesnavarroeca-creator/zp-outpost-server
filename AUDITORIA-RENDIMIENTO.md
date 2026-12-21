@@ -217,3 +217,37 @@ Todos los archivos escritos a mano se leyeron enteros. La columna de hallazgos u
 | `cliente/public/js/zp/scoreboard.js` | 529 | final | — |
 | `cliente/public/maps/hd/zm_fox/manifest.json` | 38 | dato generado: formato y uso | — |
 | `cliente/wrangler.jsonc` | 13 | final | R6 |
+
+## 11. Resultados del lote 1
+
+Aplicado en la rama `claude/wizardly-pascal-0lwxzg` del cliente, sobre `5ff7bd3`. Un commit por cambio. Todo medido en local, sin placa de video, con 20 bots.
+
+| Commit | Cambio | Antes | Después | Interruptor |
+|---|---|---|---|---|
+| `66b2089` | R1. Saca las animaciones sin uso | 122,7 MB al entrar | 87,0 MB | No tiene: revertir el commit |
+| `71692fa` | R2. No recalcula modelos ocultos | 5,27 ms por cuadro (JavaScript del dibujado) | 4,72 ms | `window.SALTEAR_MODELOS_OCULTOS = false` |
+| `e36cddc` | R3. Esqueletos compartidos | 4,34 ms por cuadro (otra partida); 173 esqueletos | 3,93 ms; 31 esqueletos | `window.ESQUELETOS_COMPARTIDOS = false` |
+| `678254a` | R4. Shaders en la carga | De 3 a 5 shaders creados ya jugando | 0 | `window.PRECALENTAR_HIELO_CARGA = false` (solo el hielo) |
+
+R2 y R3 se midieron en partidas distintas: los milisegundos de una fila no se comparan con los de la otra.
+
+**Hallazgo nuevo en R4.** La llama del cohete del Nemesis también compilaba su shader con el primer disparo. No estaba en la auditoría; quedó incluida.
+
+**Texturas en la placa** (MEDIO, tras 8 s de partida): 421 → 280. **Memoria de JavaScript** tras recolectar: 28,3 → 27,9 MB, sin cambio real.
+
+**Tiempo de carga local:** sin mejora demostrada. R4 compila 6 programas más; en 4 cargas alternadas dio 7,0 / 13,3 / 12,2 / 12,4 s antes y 13,5 / 12,5 / 13,6 / 12,2 s después. El ruido es mayor que la diferencia. La baja de descarga se nota con internet real, y eso no está probado.
+
+**Comprobado**
+- 17 de 17 grupos de animaciones idénticos después de cargar.
+- Imagen idéntica píxel por píxel con R2 y R3 activados o desactivados (6 tomas cada uno).
+- 160 de 160 disparos con el mismo resultado con R2 activado o desactivado.
+- MEDIO, ALTO y ULTRA sin errores nuevos de consola.
+- Ronda completa y comienzo de la siguiente en Infección (ALTO) y Nemesis (ULTRA).
+- Texturas y geometrías estables tras 20 entradas y salidas de jugadores. A lo largo de una ronda las texturas suben unas 20, igual que en el código original.
+- Reconexión tras un corte de red: 1,8 s (original: 1,7 s).
+
+**No probado**
+- FPS y tirones en una placa de video real.
+- Jugar como Nemesis con el código nuevo (garra, bazooka, visión nocturna).
+- Granadas lanzadas a mano, menú de equipo, espectador y cambio de pestaña.
+- `zm_fox` y `zm_fox_v2` (no se tocaron mapas ni colisión).
