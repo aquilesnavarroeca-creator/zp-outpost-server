@@ -66,7 +66,7 @@ export const AJUSTES_BOTS = {
   hieloLlegadaSeg: 1.1,    // o si el zombie llega a su alcance de garra en menos de esto
   // --- Clases de zombie que eligen al subir de nivel (probabilidad según la clase del bot)
   probAlma: { novato: 0.35, experimentado: 0.5, experto: 0.65 },      // a nivel 2 algunos eligen a Nerea (rápida)
-  probEnfermera: { novato: 0.35, experimentado: 0.5, experto: 0.65 }, // a nivel 3 algunos eligen la Enfermera
+  probEnfermera: { novato: 0.35, experimentado: 0.5, experto: 0.65 }, // a nivel 3 algunos eligen una de las tres enfermeras
   probFat: { novato: 0.35, experimentado: 0.5, experto: 0.65 },       // a nivel 5 algunos eligen al Zombie Gordo (Fatout)
   // --- Escopeta superpuesta (se desbloquea por nivel): arma de corto alcance
   armaEscopeta: "superpuesta410",
@@ -796,7 +796,7 @@ export class GestorBotsZP {
           }
           if (critico && ahora < cerebro.afkHasta) { cerebro.afkHasta = 0; this.evento("afk_cortado_por_rol_critico"); }
         }
-        // Al llegar a nivel 3 algunos bots eligen la Enfermera (una sola vez por bot)
+        // Al llegar a nivel 3 algunos bots eligen una enfermera (una sola vez por bot)
         this.revisarClaseZombie(socketFalso, cerebro);
         // Si sube de nivel en plena ronda puede adoptar la escopeta (la saca cuando esté tranquilo)
         this.revisarArmaNivel(cerebro);
@@ -1458,14 +1458,15 @@ export class GestorBotsZP {
         }
       }
     }
-    // Decisión de nivel 3: Enfermera
+    // Decisión de nivel 3: una de las tres enfermeras, al azar (son iguales en todo menos el aspecto)
     if (!cerebro.claseZombieDecidida) {
-      const enfermera = CLASES_ZOMBIES_SERVIDOR.zombie_enfermera;
+      const enfermeras = [CLASES_ZOMBIES_SERVIDOR.zombie_enfermera, CLASES_ZOMBIES_SERVIDOR.zombie_cirujana, CLASES_ZOMBIES_SERVIDOR.zombie_suero];
+      const enfermera = enfermeras[Math.floor(Math.random() * enfermeras.length)];
       if (enfermera && nivel >= enfermera.minLevel) {
         cerebro.claseZombieDecidida = true;
         if (Math.random() < (AJUSTES_BOTS.probEnfermera[cerebro.perfil.clase] || 0.5)) {
           this.sala.elegirClaseZombieJugador(p, enfermera, socketFalso);
-          console.log(`[BOT] ${p.name} eligió la Enfermera (nivel ${nivel})`);
+          console.log(`[BOT] ${p.name} eligió a la ${enfermera.nombre} (nivel ${nivel})`);
           this.evento("eligio_enfermera");
           return;
         }

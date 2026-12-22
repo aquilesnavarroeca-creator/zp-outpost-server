@@ -352,6 +352,18 @@ export const CLASES_HUMANOS = {
   } // Cerramos el contenedor objeto soldado_tactico
 }; // Cerramos el contenedor objeto CLASES_HUMANOS
 
+// Abrimos el contenedor objeto con los números que comparten las tres enfermeras
+const DATOS_ENFERMERA = {
+  firstZombieHp: 2000,
+  infectedHp: 1000,
+  clawRange: 3.5,
+  speedMult: 1.0,
+  gravityMult: 1.0,
+  knockbackMult: 1.0,
+  regenPct: 0.015, // regenera el 1,5% de su vida inicial por segundo
+  minLevel: 3
+}; // Cerramos el contenedor objeto DATOS_ENFERMERA
+
 // Abrimos el contenedor objeto CLASES_ZOMBIES
 export const CLASES_ZOMBIES = {
   // Abrimos el contenedor objeto de la clase zombie por defecto
@@ -382,20 +394,11 @@ export const CLASES_ZOMBIES = {
     minLevel: 2
   }, // Cerramos el contenedor objeto zombie_alma
 
-  // Abrimos el contenedor objeto de la Enfermera: misma vida que la clásica, pero se cura sola
-  zombie_enfermera: {
-    id: "zombie_enfermera",
-    nombre: "Enfermera",
-    modelId: "zombie_enfermeraout",
-    firstZombieHp: 2000,
-    infectedHp: 1000,
-    clawRange: 3.5,
-    speedMult: 1.0,
-    gravityMult: 1.0,
-    knockbackMult: 1.0,
-    regenPct: 0.015, // regenera el 1,5% de su vida inicial por segundo
-    minLevel: 3
-  }, // Cerramos el contenedor objeto zombie_enfermera
+  // Las tres enfermeras (nivel 3): misma vida que la clásica, pero se curan solas. Solo cambia el aspecto: los números salen de
+  // DATOS_ENFERMERA, así son siempre iguales. La primera conserva el id y el modelo de la Enfermera de antes
+  zombie_enfermera: { id: "zombie_enfermera", nombre: "Enfermera de Guerra", modelId: "zombie_enfermeraout", ...DATOS_ENFERMERA },
+  zombie_cirujana: { id: "zombie_cirujana", nombre: "Enfermera Cirujana", modelId: "zombie_enf_cirujana", ...DATOS_ENFERMERA },
+  zombie_suero: { id: "zombie_suero", nombre: "Enfermera Suero", modelId: "zombie_enf_suero", ...DATOS_ENFERMERA },
 
   // Abrimos el contenedor objeto del Zombie Gordo (Fatout, nivel 5): tanque pesado con mucha vida y menos empuje
   zombie_fat: {
