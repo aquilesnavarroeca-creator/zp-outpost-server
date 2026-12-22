@@ -364,6 +364,17 @@ const DATOS_ENFERMERA = {
   minLevel: 3
 }; // Cerramos el contenedor objeto DATOS_ENFERMERA
 
+// Abrimos el contenedor objeto con los números que comparten los tres Gordos
+const DATOS_GORDO = {
+  firstZombieHp: 3200,
+  infectedHp: 1650,
+  clawRange: 3.5,
+  speedMult: 0.92,
+  gravityMult: 1.0,
+  knockbackMult: 0.65,
+  minLevel: 5
+}; // Cerramos el contenedor objeto DATOS_GORDO
+
 // Abrimos el contenedor objeto CLASES_ZOMBIES
 export const CLASES_ZOMBIES = {
   // Abrimos el contenedor objeto de la clase zombie por defecto
@@ -400,19 +411,11 @@ export const CLASES_ZOMBIES = {
   zombie_cirujana: { id: "zombie_cirujana", nombre: "Enfermera Cirujana", modelId: "zombie_enf_cirujana", ...DATOS_ENFERMERA },
   zombie_suero: { id: "zombie_suero", nombre: "Enfermera Suero", modelId: "zombie_enf_suero", ...DATOS_ENFERMERA },
 
-  // Abrimos el contenedor objeto del Zombie Gordo (Fatout, nivel 5): tanque pesado con mucha vida y menos empuje
-  zombie_fat: {
-    id: "zombie_fat",
-    nombre: "Zombie Gordo",
-    modelId: "zombie_fatout",
-    firstZombieHp: 3200,
-    infectedHp: 1650,
-    clawRange: 3.5,
-    speedMult: 0.92,
-    gravityMult: 1.0,
-    knockbackMult: 0.65,
-    minLevel: 5
-  } // Cerramos el contenedor objeto zombie_fat
+  // Los tres Gordos (nivel 5): tanques pesados con mucha vida y menos empuje. Solo cambia el aspecto: los números salen de DATOS_GORDO,
+  // así son siempre iguales. El primero conserva el id y el modelo del Zombie Gordo de antes
+  zombie_fat: { id: "zombie_fat", nombre: "Gordo Carnicero", modelId: "zombie_fatout", ...DATOS_GORDO },
+  zombie_reventado: { id: "zombie_reventado", nombre: "Gordo Reventado", modelId: "zombie_fat_reventado", ...DATOS_GORDO },
+  zombie_hierro: { id: "zombie_hierro", nombre: "Gordo de Hierro", modelId: "zombie_fat_hierro", ...DATOS_GORDO }
 }; // Cerramos el contenedor objeto CLASES_ZOMBIES
 
 // === FIN: Clases de Humanos y Zombies ===

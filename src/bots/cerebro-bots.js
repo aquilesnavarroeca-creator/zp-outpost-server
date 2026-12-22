@@ -67,7 +67,7 @@ export const AJUSTES_BOTS = {
   // --- Clases de zombie que eligen al subir de nivel (probabilidad según la clase del bot)
   probAlma: { novato: 0.35, experimentado: 0.5, experto: 0.65 },      // a nivel 2 algunos eligen a Nerea (rápida)
   probEnfermera: { novato: 0.35, experimentado: 0.5, experto: 0.65 }, // a nivel 3 algunos eligen una de las tres enfermeras
-  probFat: { novato: 0.35, experimentado: 0.5, experto: 0.65 },       // a nivel 5 algunos eligen al Zombie Gordo (Fatout)
+  probFat: { novato: 0.35, experimentado: 0.5, experto: 0.65 },       // a nivel 5 algunos eligen uno de los tres Gordos
   // --- Escopeta superpuesta (se desbloquea por nivel): arma de corto alcance
   armaEscopeta: "superpuesta410",
   probEscopeta: { novato: 0.3, experimentado: 0.4, experto: 0.5 },    // al desbloquearla algunos la toman como principal
@@ -1472,14 +1472,15 @@ export class GestorBotsZP {
         }
       }
     }
-    // Decisión de nivel 5: Zombie Gordo (Fatout)
+    // Decisión de nivel 5: uno de los tres Gordos, al azar (son iguales en todo menos el aspecto)
     if (!cerebro.claseFatDecidida) {
-      const fat = CLASES_ZOMBIES_SERVIDOR.zombie_fat;
+      const gordos = [CLASES_ZOMBIES_SERVIDOR.zombie_fat, CLASES_ZOMBIES_SERVIDOR.zombie_reventado, CLASES_ZOMBIES_SERVIDOR.zombie_hierro];
+      const fat = gordos[Math.floor(Math.random() * gordos.length)];
       if (fat && nivel >= fat.minLevel) {
         cerebro.claseFatDecidida = true;
         if (Math.random() < (AJUSTES_BOTS.probFat[cerebro.perfil.clase] || 0.5)) {
           this.sala.elegirClaseZombieJugador(p, fat, socketFalso);
-          console.log(`[BOT] ${p.name} eligió al Zombie Gordo (nivel ${nivel})`);
+          console.log(`[BOT] ${p.name} eligió al ${fat.nombre} (nivel ${nivel})`);
           this.evento("eligio_fat");
         }
       }
