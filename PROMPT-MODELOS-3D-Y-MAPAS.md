@@ -162,7 +162,7 @@ Límites: el Anexo D empareja materiales por nombre y **no crea materiales nuevo
 | Escaleras / spawns | 5 / 24 | 0 / 32 |
 | Puntos de los bots | 12.764 | 8.430 |
 
-**No corras `construir.mjs` sobre los repos:** reemplaza el mapa actual y la red de los bots por los viejos. Hoy además falla, porque busca `zp-outpost-client/maps/` y los archivos están en `zp-outpost-client/public/`. No arregles esa ruta sin resolver antes lo de la fuente.
+**No corras `construir.mjs` sobre los repos:** reemplaza el mapa actual y la red de los bots por los viejos. Hoy además falla, porque busca `zp-outpost-client/maps/` y los archivos están en `zp-outpost-client/public/`. No arregles esa ruta hasta tener la fuente recuperada en su lugar.
 
 ### Otras tres piezas que faltan
 
@@ -170,9 +170,9 @@ Límites: el Anexo D empareja materiales por nombre y **no crea materiales nuevo
 2. **El compilador no hace escaleras** (`func_ladder` ni otras entidades con volumen). El mapa publicado tiene 5.
 3. **Regenerar la red de los bots la cambia aunque el mapa sea el mismo:** con el `.bsp` publicado salen 12.781 puntos y 140.753 tramos, contra 12.764 y 117.424. Los bots se moverían distinto. Es un cambio de jugabilidad: probalo y avisá.
 
-**Primera pregunta para el usuario:** ¿conserva en su PC o en otro chat la fuente del mapa actual ("Military Quarantine Outpost") o el horneador? Si los tiene, ahorra casi todo el trabajo de esta sección. Mientras tanto podés avanzar con los skins.
+**La fuente del mapa actual está perdida:** el usuario confirmó que no la tiene. No se la vuelvas a pedir. Del horneador no hay copia conocida: contá con escribir uno nuevo. Los skins y el nivel A del mapa no dependen de nada de esto.
 
-### Si la fuente no aparece
+### Cómo recuperar la fuente
 
 El Anexo E la recupera del `.bsp`: 1.536 bloques convexos en `bloques.json`, con el formato que recibe `compilarBsp`. Recompilados, la colisión coincide en 99.985 de 100.000 puntos parado y 99.991 agachado; lo poco que difiere está en techos altos. Sirve como base, pero son pedazos sin nombre ni textura: convertilos en un `.mjs` legible por zonas y volvé a comparar después de cada tanda. No recupera escaleras ni texturas.
 
@@ -212,7 +212,7 @@ En la foto `mapa-spawn-15` (spawn en 96, −384) el piso cercano sale casi negro
 
 ## 8. Cómo trabajar, paso a paso
 
-**Fase 0 — Punto de partida (sin cambios).** Leé los archivos de la sección 3 que vayas a tocar. Corré los Anexos A y B, mirá las fotos y mostráselas al usuario. Hacele la pregunta de la fuente del mapa.
+**Fase 0 — Punto de partida (sin cambios).** Leé los archivos de la sección 3 que vayas a tocar. Corré los Anexos A y B, mirá las fotos y mostráselas al usuario.
 
 **Fase 1 — Plan corto.** Por cada skin: qué está mal, qué vas a hacer, triángulos y peso antes y después, y riesgo. Esperá el visto bueno.
 
@@ -242,7 +242,7 @@ En la foto `mapa-spawn-15` (spawn en 96, −384) el piso cercano sale casi negro
 1. Confirmá los commits que estás mirando y si algo cambió respecto de este documento.
 2. Mostrá las fotos actuales de los 7 skins con un diagnóstico de una línea cada uno.
 3. Proponé el plan del primer skin, con números.
-4. Preguntá si conserva la fuente del mapa actual y el horneador.
+4. Preguntá si quiere cambiar la forma del mapa (nivel C) o solo su aspecto (nivel A).
 
 No modifiques nada hasta tener el visto bueno.
 
