@@ -1,0 +1,7 @@
+{
+  "puerto": 8787,
+  "pagina": "https://zp-outpost-client.aquilesnavarroeca.workers.dev/",
+  "abrirAInternet": true,
+  "salas": ["principal"],
+  "conexionesPorDireccion": 8
+}

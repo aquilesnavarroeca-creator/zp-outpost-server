@@ -1,0 +1,10 @@
+{
+  "name": "zp-outpost-servidor-casa",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Corre el servidor de Zombie Plague Outpost en una PC, sin Cloudflare Workers",
+  "engines": { "node": ">=22.15" },
+  "scripts": { "start": "node iniciar.mjs" },
+  "dependencies": { "ws": "8.23.4" }
+}
