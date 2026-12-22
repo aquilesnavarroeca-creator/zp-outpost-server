@@ -74,7 +74,7 @@ Todo **LEÍDO EN CÓDIGO** en `src/index.js` del servidor. No se probó contra p
 
 | ID | Línea | Riesgo |
 |---|---|---|
-| S1 | 1381 | Cualquier jugador puede mandar `force_mode` y elegir la próxima ronda. |
+| S1 | 1381 | Cualquier jugador puede mandar `force_mode` y elegir la próxima ronda. **Arreglado en la rama, sin publicar:** pide la clave secreta `CLAVE_PRUEBAS`; sin clave configurada no lo acepta de nadie. |
 | S2 | 1679, 1685 | `shoot_hit` y `shoot_pellets` no validan distancia ni línea de visión. |
 | S3 | 916 | El tiro a la cabeza lo declara el cliente. |
 | S4 | 1402-1414 | `move` acepta cualquier posición dentro de ±10.000: permite teletransportarse. |

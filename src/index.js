@@ -1378,10 +1378,14 @@ export class ZombieRoom extends DurableObject {
         } // Cerramos condicional 'scoreboard_req'
 
         // Abrimos condicional 'force_mode': permite forzar Nemesis o Infección en la próxima ronda (pruebas, con throttle)
+        // Solo lo acepta con la clave secreta CLAVE_PRUEBAS del Worker: antes lo podía mandar cualquier jugador.
+        // Si la clave no está configurada, no lo acepta de nadie.
         if (msg.type === "force_mode") {
           const ahoraMs = Date.now();
           if (player._ultimoForceMs && ahoraMs - player._ultimoForceMs < 2000) return;
           player._ultimoForceMs = ahoraMs;
+          const clavePruebas = this.env.CLAVE_PRUEBAS;
+          if (typeof clavePruebas !== "string" || clavePruebas === "" || msg.clave !== clavePruebas) return;
           const modoSolicitado = typeof msg.mode === "string" && Object.prototype.hasOwnProperty.call(REGISTRO_MODOS, msg.mode)
             ? msg.mode
             : null;
