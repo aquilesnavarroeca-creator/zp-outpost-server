@@ -188,15 +188,15 @@ export const CATALOGO_ARMAS = {
     minLevel: 1
   }, // Cerramos el contenedor objeto deagle
 
-  // Abrimos el contenedor objeto de la escopeta superpuesta calibre .410 (slot primario).
-  // No tiene modelos .gltf: en primera persona se construye por código (js/motor/escopeta-procedural.js del cliente).
+  // Abrimos el contenedor objeto de la escopeta Recortada: superpuesta calibre .410 (slot primario).
+  // No lleva "modelos": el cliente la arma en js/motor/escopeta-procedural.js según el campo "procedural".
   // Dispara "perdigones" balas por tiro; damage/headshotDamage son por perdigón y el servidor topa cuántos cuentan.
   superpuesta410: {
     id: "superpuesta410",
-    nombre: "BERETTA 686 SILVER PIGEON I",
+    nombre: "ESCOPETA RECORTADA",
     slot: "primary",
     familiaAnim: "shotgun",    // ref_aim_shotgun de CS 1.6 (antes "ak47"; si un skin no la trae, usa carbine/rifle)
-    procedural: "superpuesta", // modelo procedural de primera persona que usa el cliente
+    procedural: "superpuesta", // modelo que usa el cliente (ESC_MODELOS): "superpuesta" = la recortada
     damage: 55,                // por perdigón: a quemarropa 8 × 55 = 440 (con 2 cartuchos tiene que rendir como el AK)
     headshotDamage: 120,
     perdigones: 8,             // perdigones por disparo
@@ -211,6 +211,28 @@ export const CATALOGO_ARMAS = {
     calibre: "DOBLE · CAL. 410",
     minLevel: 2
   }, // Cerramos el contenedor objeto superpuesta410
+
+  // Abrimos el contenedor objeto de la escopeta Negra de combate: los mismos números que la Recortada, con cargador de 5
+  negra410: {
+    id: "negra410",
+    nombre: "ESCOPETA NEGRA DE COMBATE",
+    slot: "primary",
+    familiaAnim: "shotgun",
+    procedural: "negra",
+    damage: 55,                // por perdigón
+    headshotDamage: 120,
+    perdigones: 8,
+    empujePorDisparo: 3,
+    dispersion: 0.052,
+    magSize: 5,                // en la recarga se ven dos cartuchos (tiene dos caños), pero carga los cinco
+    resMax: 32,
+    fireRate: 0.26,
+    reloadTime: 2.4,
+    auto: false,
+    recoilMult: 2.4,
+    calibre: "5 TIROS · CAL. 410",
+    minLevel: 2
+  }, // Cerramos el contenedor objeto negra410
 
   // Abrimos el contenedor objeto de la Granada de Fuego (slot granada). No dispara: se sostiene el clic para sacar el
   // seguro y al soltar se tira. El servidor simula el vuelo con la colisión del mapa y prende fuego a los zombies
