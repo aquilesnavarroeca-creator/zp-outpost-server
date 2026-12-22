@@ -368,10 +368,10 @@ export const CLASES_ZOMBIES = {
     minLevel: 1
   }, // Cerramos el contenedor objeto zombie_clasico
 
-  // Abrimos el contenedor objeto de Alma Wade (nivel 2): zombie muy rápida y ágil, con algo menos de vida
+  // Abrimos el contenedor objeto de Nerea, la zombie ahogada (nivel 2): zombie muy rápida y ágil, con algo menos de vida
   zombie_alma: {
     id: "zombie_alma",
-    nombre: "Alma Wade",
+    nombre: "Nerea",
     modelId: "zombie_almawadeout",
     firstZombieHp: 1700,
     infectedHp: 850,

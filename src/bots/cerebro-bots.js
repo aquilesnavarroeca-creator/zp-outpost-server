@@ -65,7 +65,7 @@ export const AJUSTES_BOTS = {
   hieloEncima: 130,        // más cerca que esto, la tira sí o sí (si se acuerda)
   hieloLlegadaSeg: 1.1,    // o si el zombie llega a su alcance de garra en menos de esto
   // --- Clases de zombie que eligen al subir de nivel (probabilidad según la clase del bot)
-  probAlma: { novato: 0.35, experimentado: 0.5, experto: 0.65 },      // a nivel 2 algunos eligen a Alma Wade (rápida)
+  probAlma: { novato: 0.35, experimentado: 0.5, experto: 0.65 },      // a nivel 2 algunos eligen a Nerea (rápida)
   probEnfermera: { novato: 0.35, experimentado: 0.5, experto: 0.65 }, // a nivel 3 algunos eligen la Enfermera
   probFat: { novato: 0.35, experimentado: 0.5, experto: 0.65 },       // a nivel 5 algunos eligen al Zombie Gordo (Fatout)
   // --- Escopeta superpuesta (se desbloquea por nivel): arma de corto alcance
@@ -1445,14 +1445,14 @@ export class GestorBotsZP {
   revisarClaseZombie(socketFalso, cerebro) {
     const p = cerebro.player;
     const nivel = p.level || 1;
-    // Decisión de nivel 2: Alma Wade (rápida)
+    // Decisión de nivel 2: Nerea (rápida)
     if (!cerebro.claseAlmaDecidida) {
       const alma = CLASES_ZOMBIES_SERVIDOR.zombie_alma;
       if (alma && nivel >= alma.minLevel) {
         cerebro.claseAlmaDecidida = true;
         if (Math.random() < (AJUSTES_BOTS.probAlma[cerebro.perfil.clase] || 0.5)) {
           this.sala.elegirClaseZombieJugador(p, alma, socketFalso);
-          console.log(`[BOT] ${p.name} eligió a Alma Wade (nivel ${nivel})`);
+          console.log(`[BOT] ${p.name} eligió a Nerea (nivel ${nivel})`);
           this.evento("eligio_alma");
           return;
         }
