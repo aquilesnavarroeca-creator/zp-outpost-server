@@ -282,7 +282,7 @@ Publicado: `main` del cliente en `3566e13`, sobre `678254a` (lote 1). Medido en 
 
 **Cuidado al subir cambios.** Con la caché larga, olvidarse de cambiar `VERSION_ARCHIVOS` deja a los jugadores con archivos viejos hasta 30 días (7 en mapas, 1 en sonidos).
 
-## 13. Prueba local: sombra liviana y AK agrupados (sin publicar)
+## 13. Sombra liviana y AK agrupados (publicados el 22/12/2026)
 
 Medido con dibujo por software (sin placa de video): los conteos valen para cualquier equipo; los milisegundos y los FPS en una placa real están **no probados**.
 
