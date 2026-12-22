@@ -281,3 +281,25 @@ Publicado: `main` del cliente en `3566e13`, sobre `678254a` (lote 1). Medido en 
 - La resolución automática en una placa y un monitor reales: la subida se probó con un simulador y con tiempos simulados en el navegador.
 
 **Cuidado al subir cambios.** Con la caché larga, olvidarse de cambiar `VERSION_ARCHIVOS` deja a los jugadores con archivos viejos hasta 30 días (7 en mapas, 1 en sonidos).
+
+## 13. Prueba local: sombra liviana y AK agrupados (sin publicar)
+
+Medido con dibujo por software (sin placa de video): los conteos valen para cualquier equipo; los milisegundos y los FPS en una placa real están **no probados**.
+
+| Cambio | Situación | Antes | Después |
+|---|---|---:|---:|
+| Sombra liviana del Soldado (`cd88132`) | ALTO, 6 Soldados con sombra: triángulos | 1.068.996 | 571.716 |
+| | Los mismos: dibujos por cuadro | 327 | 273 |
+| | Tiempo total del cuadro por software, ALTO, 3 mapas | 632–707 ms | 535–605 ms |
+| AK agrupados (`e2037ad`) | ALTO, 10 AK a la vista: dibujos por cuadro | 422 | 170 |
+| | JS del dibujado, ALTO / ULTRA | 2,4 / 3,6 ms | 1,8 / 2,2 ms |
+
+**Imagen.** Sombra, con la luz real de cada mapa en ALTO: ningún píxel cambia más de 9 niveles de 255. Con el sol forzado a 4 (unas 11 veces lo normal) cambia como mucho el 0,22 % de los píxeles, en el borde de la sombra. AK: 17 píxeles distintos de 518.400 en ALTO y 4 en ULTRA.
+
+**Alcance.** La sombra no aporta nada en MEDIO (ahí los jugadores no proyectan sombra) ni con modelos que no sean el Soldado. El AK ahorra 28 dibujos por cada jugador con AK a la vista después del primero.
+
+**Costo.** 73 KB más de descarga y 2 o 3 programas de shader más en la carga (120–121 → 123). Si se cambia `Soldado1out.gltf` hay que volver a correr `herramientas/generar_sombra_liviana.mjs`.
+
+**Comprobado.** 0 shaders tardíos en MEDIO, ALTO y ULTRA; rondas de Infección (ALTO) y Nemesis (MEDIO y ULTRA) y comienzo de la siguiente; reconexión; carga de `zm_fox` y `zm_fox_v2`; 61 revisiones con jugadores que mueren, salen y vuelven sin sombras ni armas colgadas. **No probado:** partida en una placa real, jugar como Nemesis a mano, menú de equipo, espectador y cambio de pestaña.
+
+**Volver atrás.** `window.SOMBRAS_LIVIANAS = false` (en vivo) y `window.ARMAS_P_AGRUPADAS = false` (antes de la carga), o revertir cada commit.
