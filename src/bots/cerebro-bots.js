@@ -117,13 +117,13 @@ export const AJUSTES_BOTS = {
   distanciaSaltos: 700,       // empiezan a saltar cuando el humano que ven está a menos de esto
   // --- Equilibrio de rondas: si los zombies ganan seguido, los bots zombies juegan un poco peor y los humanos
   // un poco mejor (y al revés), para que las rondas queden parejas. 0 = sin ayuda; positivo = ayuda a los humanos
-  equilibrioInicial: { infection: 0.3, nemesis: -0.4, survivor: 0.3 },
+  equilibrioInicial: { infection: 0.3, nemesis: -0.4, survivor: 1.3 },
   equilibrioPaso: 0.2,
   equilibrioRango: [-1.5, 1.5],
   // --- Survivor: el bot que queda solo contra todos con la M249. Sea de la clase que sea juega como un veterano: apunta mejor que
   // un bot humano común (no lo afectan la presión ni moverse) y tira ráfagas largas. Si no, con un zombie encima fallaba la mitad
   // de los tiros y la ronda duraba 20 segundos
-  survivor: { punteriaCerca: 0.88, punteriaLejos: 0.28 },
+  survivor: { punteriaCerca: 0.88, punteriaLejos: 0.28, recargaConZombies: 0.12 },
   // --- Errores humanos (todos)
   probAFK: 0.12,              // probabilidad por ronda de quedarse AFK un rato
   afkDuracionSeg: [8, 25],
@@ -2185,7 +2185,9 @@ export class GestorBotsZP {
       return;
     }
     const lleno = obtenerArmaServidor(cerebro.arma).magSize || 30;
-    const umbral = cerebro.umbralRecarga || 0.55;
+    // El Survivor tarda casi 6 segundos en cambiar la caja: si hay zombies cerca, no recarga hasta que le quedan pocas balas
+    const umbral = p.role === ROLES.SURVIVOR && this.recuerdoMasReciente(cerebro)
+      ? AJUSTES_BOTS.survivor.recargaConZombies : (cerebro.umbralRecarga || 0.55);
     if (cerebro.municion[cerebro.arma] < lleno * umbral) {
       // El experto escalona: si un compañero del bunker está recargando y hay zombies cerca, espera y cubre
       if (cerebro.perfil.escalona && cerebro.bunker >= 0 && cerebro.municion[cerebro.arma] > 0 && this.recuerdoMasReciente(cerebro)) {
