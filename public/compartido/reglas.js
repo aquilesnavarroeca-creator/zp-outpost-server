@@ -51,8 +51,8 @@ export const STATS_BASE_POR_ROL = {
     gravityMult: 0.60,
     knockbackMult: 0.05, // prácticamente no lo empujan las balas (antes 0.25)
     damageMult: 1.0,
-    baseHp: 4000,
-    hpPerHuman: 500,
+    baseHp: 1000, // con la sala llena (20 humanos) son 5000. Antes 4000 + 500 por humano (14000): nadie llegaba a matarlo
+    hpPerHuman: 200,
     clawRange: 3.8,
     clawDamage: 250,
     canInfect: false,
