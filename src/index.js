@@ -293,15 +293,17 @@ export class ZombieRoom extends DurableObject {
       return;
     } // Cerramos condicional de combo vacío
 
-    let apGanados = Math.floor(player.comboDamage / CONFIG_SALA.damagePerAp);
+    // El premio sale de comboPremio: es el mismo daño, salvo en las armas que solo cobran la vida que el zombie tenía (la SSG 08)
+    let apGanados = Math.floor(player.comboPremio / CONFIG_SALA.damagePerAp);
     // Abrimos condicional: bonus extra al superar los 1000 puntos de daño en un solo combo
-    if (player.comboDamage >= 1000) {
+    if (player.comboPremio >= 1000) {
       apGanados += 2;
     } // Cerramos condicional de bonus de combo alto
 
     const danioFinal = player.comboDamage;
     const golpesFinal = player.comboHits;
     player.comboDamage = 0;
+    player.comboPremio = 0;
     player.comboHits = 0;
     player.comboEndTime = 0;
 
@@ -896,6 +898,7 @@ export class ZombieRoom extends DurableObject {
       infections: 0,
       pingMs: 0,
       comboDamage: 0,
+      comboPremio: 0,
       comboHits: 0,
       comboEndTime: 0
     }; // Cerramos el contenedor objeto player
@@ -1013,6 +1016,7 @@ export class ZombieRoom extends DurableObject {
       arma: armaAtacante.id,
       perdigones: perdigonesQuePegaron,
       cabeza: esCabeza,
+      premioPorVidaReal: armaAtacante.premioPorVidaReal,
       dx,
       dy,
       dz
@@ -1021,9 +1025,11 @@ export class ZombieRoom extends DurableObject {
 
   // Abrimos el método común de daño a un Zombie/Nemesis (balas y fuego).
   // "socket"/"atacante" pueden ser null (por ejemplo, el que tiró la granada se fue): el daño se aplica igual pero
-  // nadie suma combo ni Ammo Packs. Opciones: arma, cabeza, dx/dy/dz (dirección del impacto), fuego, atacanteId
+  // nadie suma combo ni Ammo Packs. Opciones: arma, cabeza, dx/dy/dz (dirección del impacto), fuego, atacanteId,
+  // premioPorVidaReal (para los Ammo Packs cuenta solo la vida que le quedaba)
   aplicarDanioAZombie(socket, atacante, victima, danio, opciones = {}) {
     if (!victima.alive || !esRolZombie(victima.role)) return;
+    const danioPremio = opciones.premioPorVidaReal ? Math.min(danio, victima.hp) : danio;
     victima.hp = Math.max(0, victima.hp - danio);
     const atacanteId = atacante ? atacante.id : (opciones.atacanteId ?? null);
 
@@ -1047,17 +1053,18 @@ export class ZombieRoom extends DurableObject {
     // Abrimos condicional: combo del atacante (si sigue en la sala)
     if (atacante && socket) {
       atacante.comboDamage += danio;
+      atacante.comboPremio += danioPremio;
       atacante.comboHits++;
       atacante.comboEndTime = Date.now() + CONFIG_SALA.comboWindowMs;
 
       // Enviamos paqueteCombo solo a atacantes humanos reales (los bots igual acumulan daño y cobran AP al cerrar combo)
       if (!socket.esBot) {
-        const apBase = Math.floor(atacante.comboDamage / CONFIG_SALA.damagePerAp);
+        const apBase = Math.floor(atacante.comboPremio / CONFIG_SALA.damagePerAp);
         const paqueteCombo = {
           type: "combo_update",
           damage: atacante.comboDamage,
           hits: atacante.comboHits,
-          apEstimados: apBase + (atacante.comboDamage >= 1000 ? 2 : 0)
+          apEstimados: apBase + (atacante.comboPremio >= 1000 ? 2 : 0)
         }; // Cerramos el contenedor objeto paqueteCombo
         this.enviarASocket(socket, paqueteCombo);
       }

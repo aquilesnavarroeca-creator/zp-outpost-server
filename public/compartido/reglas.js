@@ -127,6 +127,10 @@ export const ETIQUETAS_SLOT = {
 //                               recargaInicio = segundos antes del primero; recargaFin = segundos para volver a la posición de
 //                               tiro. Con algún cartucho adentro se puede disparar a mitad de la carga, y eso la corta.
 //                               reloadTime tiene que ser el total con el cargador vacío (inicio + cartuchos + fin)
+//   empujePorDisparo .......... (opcional) cuánto empuja un disparo, en balas de AK-47. Si falta, es proporcional al daño
+//   premioPorVidaReal ......... (opcional) el combo paga solo la vida que tenía el zombie, no el daño entero del golpe
+//   fuerzaSangre .............. (opcional) sangre de un impacto, en perdigones de escopeta (1 = una bala común)
+//   dispersionCadera .......... (opcional) fusil con mira telescópica: cuánto se desvía la bala sin usar la mira (radianes)
 //   auto ...................... true = automática, false = semiautomática
 //   recoilMult ................ multiplicador de retroceso en primera persona
 //   familiaAnim ............... set de animaciones del modelo de jugador ("carbine", "onehanded", ...)
@@ -281,6 +285,31 @@ export const CATALOGO_ARMAS = {
     calibre: "AUTO · 5.56",
     minLevel: 4
   }, // Cerramos el contenedor objeto m4
+
+  // Abrimos el contenedor objeto de la SSG 08 (nivel 5): fusil de cerrojo con mira telescópica y silenciador. Un tiro cada 1,25 s;
+  // a la cabeza saca 2000. Por la mira la bala va al centro; sin la mira se dispersa. El modelo, el cerrojo, la recarga y los
+  // sonidos están en el cliente (js/motor/ssg08-procedural.js) y la mira también (js/motor/visor-mira.js)
+  ssg08: {
+    id: "ssg08",
+    nombre: "SSG 08",
+    slot: "primary",
+    familiaAnim: "ak47",
+    procedural: "ssg08",
+    damage: 500,
+    headshotDamage: 2000,
+    premioPorVidaReal: true,   // el combo paga solo la vida que el zombie tenía, aunque el golpe sea más grande
+    empujePorDisparo: 2.2,     // cuánto empuja (1 = una bala de AK-47). Por daño serían más de 10 y saldrían volando
+    fuerzaSangre: 6,           // sangre como la de 6 perdigones de escopeta
+    dispersionCadera: 0.035,   // cuánto se desvía sin usar la mira (radianes)
+    magSize: 10,
+    resMax: 40,
+    fireRate: 1.25,            // lo que tarda en abrir y cerrar el cerrojo
+    reloadTime: 3.2,
+    auto: false,
+    recoilMult: 2.2,
+    calibre: "CERROJO · 7.62",
+    minLevel: 5
+  }, // Cerramos el contenedor objeto ssg08
 
   // Abrimos el contenedor objeto de la Granada de Fuego (slot granada). No dispara: se sostiene el clic para sacar el
   // seguro y al soltar se tira. El servidor simula el vuelo con la colisión del mapa y prende fuego a los zombies
@@ -500,7 +529,8 @@ export const CLASE_ZOMBIE_DEFAULT_ID = "zombie_clasico";
 // Abrimos la función auxiliar que devuelve la configuración de un arma válida del catálogo
 // Abrimos función compartida (servidor y cliente): cuánto empuja un impacto, en "balas de referencia" (la AK-47 = 1).
 // Armas comunes: proporcional al daño. Escopeta: el disparo entero vale "empujePorDisparo" y baja con la raíz de la
-// fracción de perdigones que pegaron (de lejos, menos perdigones = menos empuje)
+// fracción de perdigones que pegaron (de lejos, menos perdigones = menos empuje). Una bala sola con "empujePorDisparo" (la SSG 08)
+// empuja eso, sin importar su daño
 export function multiplicadorEmpujeArma(arma, perdigonesQuePegaron = 1, danioReferencia = 48) {
   if (!arma) return 1;
   const total = Math.max(1, Math.floor(Number(arma.perdigones) || 1));
@@ -508,6 +538,7 @@ export function multiplicadorEmpujeArma(arma, perdigonesQuePegaron = 1, danioRef
     const n = Math.min(total, Math.max(1, perdigonesQuePegaron));
     return arma.empujePorDisparo * Math.sqrt(n / total);
   } // Cerramos condicional de escopeta
+  if (arma.empujePorDisparo > 0) return arma.empujePorDisparo;
   return (arma.damage || danioReferencia) / danioReferencia;
 } // Cerramos función multiplicadorEmpujeArma
 
