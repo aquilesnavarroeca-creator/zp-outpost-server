@@ -18,6 +18,8 @@ import {
   obtenerClaseZombie,
   crearLoadoutInicial,
   obtenerArmaActivaDeLoadout,
+  obtenerArmaDeRol,
+  rolPuedeUsarArma,
   calcularStatsJugador
 } from "./config.js";
 import { REGISTRO_MODOS, obtenerModuloModo, elegirModoParaRonda } from "./modes/index.js";
@@ -219,7 +221,9 @@ export class ZombieRoom extends DurableObject {
       if (!player.loadout) {
         player.loadout = crearLoadoutInicial();
       } // Cerramos condicional de inicialización de loadout
-      player.weapon = obtenerArmaActivaDeLoadout(player.loadout);
+      // El rol con arma propia (el Survivor y su M249) la recibe en mano; lo que eligió en el menú queda guardado para la próxima ronda
+      const armaPropia = obtenerArmaDeRol(nuevoRol);
+      player.weapon = armaPropia ? armaPropia.id : obtenerArmaActivaDeLoadout(player.loadout);
     } else if (esRolZombie(nuevoRol)) {
       const claseZ = obtenerClaseZombie(player.zombieClass);
       player.zombieClass = claseZ.id;
@@ -1479,13 +1483,16 @@ export class ZombieRoom extends DurableObject {
           // Abrimos condicional: validamos que el ID recibido exista en el catálogo y cumpla el nivel del jugador
           if (typeof msg.weapon === "string" && Object.prototype.hasOwnProperty.call(CATALOGO_ARMAS_SERVIDOR, msg.weapon)) {
             const armaElegida = CATALOGO_ARMAS_SERVIDOR[msg.weapon];
-            if (armaElegida && player.level >= armaElegida.minLevel) {
+            if (armaElegida && !armaElegida.soloRol && player.level >= armaElegida.minLevel) {
               const slotDestino = SLOTS_ARMAS_VALIDOS.includes(armaElegida.slot) ? armaElegida.slot : "primary";
               player.loadout[slotDestino] = armaElegida.id;
 
               // Si está jugando con rol que usa armas y está vivo, la equipamos en mano (si es granada, solo si le queda)
               const equiparAhora = msg.equipNow !== false;
-              const puedeEquipar = armaElegida.tipo !== "granada" || this.granadas.cantidad(player, armaElegida.id) > 0;
+              // El arma propia de un rol no se cambia por otra del mismo lugar: la elegida queda para la próxima ronda
+              const armaPropia = obtenerArmaDeRol(player.role);
+              const lugarOcupado = Boolean(armaPropia) && armaPropia.slot === slotDestino;
+              const puedeEquipar = !lugarOcupado && (armaElegida.tipo !== "granada" || this.granadas.cantidad(player, armaElegida.id) > 0);
               if (player.stats && player.stats.hasWeapon && player.alive && equiparAhora && puedeEquipar) {
                 player.weapon = armaElegida.id;
                 player.recargandoHasta = 0;
@@ -1524,6 +1531,7 @@ export class ZombieRoom extends DurableObject {
             let armaObjetivo = null;
 
             let cambioPorId = false;
+            const armaPropia = obtenerArmaDeRol(player.role); // la M249, si es el Survivor
             // Abrimos condicional: selección por slot o por ID de arma
             if (typeof msg.slot === "string" && SLOTS_ARMAS_VALIDOS.includes(msg.slot)) {
               const idEnSlot = player.loadout[msg.slot];
@@ -1532,11 +1540,17 @@ export class ZombieRoom extends DurableObject {
               } // Cerramos condicional de slot ocupado
             } else if (typeof msg.weapon === "string" && Object.prototype.hasOwnProperty.call(CATALOGO_ARMAS_SERVIDOR, msg.weapon)) {
               const candidata = CATALOGO_ARMAS_SERVIDOR[msg.weapon];
-              if (candidata && player.level >= candidata.minLevel) {
+              if (candidata && rolPuedeUsarArma(player.role, candidata) && player.level >= candidata.minLevel) {
                 armaObjetivo = candidata;
-                cambioPorId = true;
+                cambioPorId = !candidata.soloRol; // la propia del rol no se guarda en el equipamiento
               } // Cerramos condicional de candidata válida
             } // Cerramos condicional de selección por slot o por ID
+
+            // Abrimos condicional: en el lugar del arma propia del rol siempre está esa, no la del equipamiento
+            if (armaPropia && armaObjetivo && armaObjetivo.slot === armaPropia.slot) {
+              armaObjetivo = armaPropia;
+              cambioPorId = false;
+            } // Cerramos condicional de arma propia del rol
 
             // Abrimos condicional: con la granada pedida agotada se saca la otra que le quede; sin ninguna, nada
             if (armaObjetivo && armaObjetivo.tipo === "granada") {

@@ -40,6 +40,8 @@ import {
   obtenerClaseZombie,
   crearLoadoutInicial,
   obtenerArmaActivaDeLoadout,
+  obtenerArmaDeRol,
+  rolPuedeUsarArma,
   CONFIG_MUNICION,
   CONFIG_GRANADAS,
   CONFIG_BAZOOKA_NEMESIS
@@ -60,6 +62,8 @@ export {
   obtenerClaseZombie,
   crearLoadoutInicial,
   obtenerArmaActivaDeLoadout,
+  obtenerArmaDeRol,
+  rolPuedeUsarArma,
   CONFIG_MUNICION,
   CONFIG_GRANADAS,
   CONFIG_BAZOOKA_NEMESIS

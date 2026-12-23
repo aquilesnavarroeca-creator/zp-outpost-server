@@ -138,6 +138,7 @@ export const ETIQUETAS_SLOT = {
 //   sonidos ................... .wav por evento (se elige uno al azar): disparo, sacarCargador, meterCargador, cerrojo
 //                               los que falten usan el sonido sintetizado del juego
 //   minLevel .................. nivel mínimo para elegirla en el menú
+//   soloRol ................... (opcional) la usa solamente ese rol: no aparece en el menú y el servidor se la da al recibirlo
 export const CATALOGO_ARMAS = {
   // Abrimos el contenedor objeto del AK-47 (slot primario). El modelo es el "Clásica de guerra" del cliente (js/motor/ak47-procedural.js);
   // los sonidos son las grabaciones de CS 1.6
@@ -308,6 +309,27 @@ export const CATALOGO_ARMAS = {
     minLevel: 5
   }, // Cerramos el contenedor objeto ssg08
 
+  // Abrimos el contenedor objeto de la M249 "Militar clásica": la ametralladora del Survivor, con una caja de 200 balas en cinta. Nadie
+  // más la puede elegir (soloRol): el servidor la entrega al empezar su ronda. El modelo, la recarga y los sonidos están en el cliente
+  // (js/motor/m249-procedural.js)
+  m249: {
+    id: "m249",
+    nombre: "M249",
+    slot: "primary",
+    familiaAnim: "m249",
+    procedural: "m249",
+    soloRol: "survivor",
+    damage: 45,
+    headshotDamage: 90,
+    magSize: 200,
+    resMax: 600,
+    fireRate: 0.08,
+    reloadTime: 5.0,
+    auto: true,
+    recoilMult: 0.85,
+    calibre: "CINTA · 5.56",
+    minLevel: 1
+  }, // Cerramos el contenedor objeto m249
   // Abrimos el contenedor objeto de la Granada de Fuego (slot granada). No dispara: se sostiene el clic para sacar el
   // seguro y al soltar se tira. El servidor simula el vuelo con la colisión del mapa y prende fuego a los zombies
   fuego: {
@@ -544,6 +566,16 @@ export function obtenerArma(armaId) {
     ? CATALOGO_ARMAS[armaId]
     : CATALOGO_ARMAS[ARMA_DEFAULT_ID];
 } // Cerramos la función auxiliar obtenerArma
+
+// Abrimos la función auxiliar que dice si un rol puede llevar un arma (las que tienen soloRol son de ese rol y de nadie más)
+export function rolPuedeUsarArma(rol, arma) {
+  return Boolean(arma) && (!arma.soloRol || arma.soloRol === rol);
+} // Cerramos la función auxiliar rolPuedeUsarArma
+
+// Abrimos la función auxiliar que devuelve el arma propia de un rol (la M249 del Survivor), o null si no tiene
+export function obtenerArmaDeRol(rol) {
+  return Object.values(CATALOGO_ARMAS).find((arma) => arma.soloRol && arma.soloRol === rol) || null;
+} // Cerramos la función auxiliar obtenerArmaDeRol
 
 // Abrimos la función auxiliar que devuelve la configuración de una clase humana válida del catálogo
 export function obtenerClaseHumana(claseId) {
