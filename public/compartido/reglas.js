@@ -192,6 +192,29 @@ export const CATALOGO_ARMAS = {
     minLevel: 1
   }, // Cerramos el contenedor objeto deagle
 
+  // Abrimos el contenedor objeto de la CZ75 automática (slot secundario): la otra pistola. Vacía el cargador en poco más de un segundo:
+  // salva de cerca, pero patea y se dispersa mucho (sale de recoilMult), así que de lejos conviene la Desert Eagle. Lleva un cargador de
+  // repuesto enganchado adelante que se usa en la primera recarga de la ronda (no cambia las balas). El modelo, la recarga y los sonidos
+  // están en el cliente (js/motor/cz75-procedural.js)
+  cz75: {
+    id: "cz75",
+    nombre: "CZ75 AUTOMÁTICA",
+    slot: "secondary",
+    familiaAnim: "onehanded",
+    procedural: "cz75",
+    damage: 30,
+    headshotDamage: 68,
+    magSize: 16,
+    resMax: 80,
+    fireRate: 0.07,            // 857 disparos por minuto
+    cadenciaExacta: true,
+    reloadTime: 2.4,
+    auto: true,
+    recoilMult: 1.5,
+    calibre: "AUTO · 9 MM",
+    minLevel: 1
+  }, // Cerramos el contenedor objeto cz75
+
   // Abrimos el contenedor objeto de la escopeta Recortada: superpuesta calibre .410 (slot primario).
   // No lleva "modelos": el cliente la arma en js/motor/escopeta-procedural.js según el campo "procedural".
   // Dispara "perdigones" balas por tiro; damage/headshotDamage son por perdigón y el servidor topa cuántos cuentan.
