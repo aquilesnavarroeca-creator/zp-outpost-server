@@ -242,6 +242,27 @@ export const CATALOGO_ARMAS = {
     minLevel: 2
   }, // Cerramos el contenedor objeto negra410
 
+  // Abrimos el contenedor objeto de la MAC-10 (nivel 3): subfusil muy rápido. De cerca rinde un poco más que la AK-47; de lejos
+  // pierde, porque patea y se dispersa más (sale de recoilMult). El modelo, la recarga y los sonidos están en el cliente (js/motor/mac10-procedural.js)
+  mac10: {
+    id: "mac10",
+    nombre: "MAC-10",
+    slot: "primary",
+    familiaAnim: "onehanded",
+    procedural: "mac10",
+    damage: 32,
+    headshotDamage: 70,
+    magSize: 32,
+    resMax: 96,
+    fireRate: 0.06,            // 1000 disparos por minuto
+    cadenciaExacta: true,      // no pierde tiros por el redondeo de los cuadros (js/motor/jugador-disparo.js)
+    reloadTime: 2.4,
+    auto: true,
+    recoilMult: 1.4,
+    calibre: "AUTO · .45",
+    minLevel: 3
+  }, // Cerramos el contenedor objeto mac10
+
   // Abrimos el contenedor objeto de la Granada de Fuego (slot granada). No dispara: se sostiene el clic para sacar el
   // seguro y al soltar se tira. El servidor simula el vuelo con la colisión del mapa y prende fuego a los zombies
   fuego: {

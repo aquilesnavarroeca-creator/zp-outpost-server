@@ -961,8 +961,16 @@ export class ZombieRoom extends DurableObject {
       // Con carga de a un cartucho el disparo corta la recarga (como en CS 1.6); en las demás armas hay que esperar a que termine
       if (armaAtacante.recargaPorCartucho > 0) player.recargandoHasta = 0;
       else if (player.recargandoHasta && ahoraSeg < player.recargandoHasta - 0.15) return null;
-      const cadenciaMin = (armaAtacante.fireRate || 0.08) * 0.65;
-      if (player.ultimoHitBalaEn && (ahoraSeg - player.ultimoHitBalaEn) < cadenciaMin) return null;
+      // Abrimos condicional: en un arma muy rápida (cadenciaExacta) la red junta de a dos o tres impactos y el mínimo entre uno y
+      // otro los descartaba. Ahí se controla el promedio: hasta 0.15 s de adelanto, y a la larga nunca más que su cadencia
+      if (armaAtacante.cadenciaExacta) {
+        const turno = player.proximoHitBalaEn || 0;
+        if (ahoraSeg < turno - 0.15) return null;
+        player.proximoHitBalaEn = Math.max(ahoraSeg, turno) + armaAtacante.fireRate * 0.95;
+      } else {
+        const cadenciaMin = (armaAtacante.fireRate || 0.08) * 0.65;
+        if (player.ultimoHitBalaEn && (ahoraSeg - player.ultimoHitBalaEn) < cadenciaMin) return null;
+      } // Cerramos condicional de arma muy rápida
       player.ultimoHitBalaEn = ahoraSeg;
     } // Cerramos validación de cadencia y recarga
     return armaAtacante;
