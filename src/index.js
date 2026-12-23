@@ -958,7 +958,9 @@ export class ZombieRoom extends DurableObject {
     // Validamos cadencia mínima y que no esté recargando (para evitar ráfagas alteradas)
     const ahoraSeg = Date.now() / 1000;
     if (!player.bot) {
-      if (player.recargandoHasta && ahoraSeg < player.recargandoHasta - 0.15) return null;
+      // Con carga de a un cartucho el disparo corta la recarga (como en CS 1.6); en las demás armas hay que esperar a que termine
+      if (armaAtacante.recargaPorCartucho > 0) player.recargandoHasta = 0;
+      else if (player.recargandoHasta && ahoraSeg < player.recargandoHasta - 0.15) return null;
       const cadenciaMin = (armaAtacante.fireRate || 0.08) * 0.65;
       if (player.ultimoHitBalaEn && (ahoraSeg - player.ultimoHitBalaEn) < cadenciaMin) return null;
       player.ultimoHitBalaEn = ahoraSeg;
@@ -1648,6 +1650,8 @@ export class ZombieRoom extends DurableObject {
             if (player._ultimoFireVisEn && (ahoraSeg - player._ultimoFireVisEn) < minCad) return;
             player._ultimoFireVisEn = ahoraSeg;
             this.encolarDisparo(player.id, armaUsada.id);
+            // Disparar corta la carga de a un cartucho: ya no se lo ve recargando
+            if (armaUsada.recargaPorCartucho > 0) player.recargandoHasta = 0;
             // Momento del último disparo (los zombies expertos notan a quien lleva rato sin disparar)
             player.ultimoDisparoEn = ahoraSeg;
             // Los bots zombies oyen los disparos (así encuentran a quien se esconde, sin ver a través de las paredes)
@@ -1665,14 +1669,21 @@ export class ZombieRoom extends DurableObject {
             const ahoraSeg = Date.now() / 1000;
             if (player._ultimoReloadEn && (ahoraSeg - player._ultimoReloadEn) < 0.5) return;
             player._ultimoReloadEn = ahoraSeg;
+            // Carga de a un cartucho: dura según cuántos le faltan (lo dice el cliente; lo acotamos al cargador del arma)
+            const cartuchos = armaUsada.recargaPorCartucho > 0
+              ? Math.min(armaUsada.magSize, Math.max(1, Math.floor(Number(msg.cartuchos) || armaUsada.magSize)))
+              : undefined;
             // Abrimos el contenedor objeto paqueteRecargaVisual
             const paqueteRecargaVisual = {
               type: "weapon_reload",
               id: player.id,
-              weapon: armaUsada.id
+              weapon: armaUsada.id,
+              cartuchos
             }; // Cerramos el contenedor objeto paqueteRecargaVisual
             // Hasta cuándo se lo ve recargando (se oye y se ve: información legítima para los zombies)
-            player.recargandoHasta = ahoraSeg + armaUsada.reloadTime;
+            player.recargandoHasta = ahoraSeg + (cartuchos
+              ? (armaUsada.recargaInicio || 0) + armaUsada.recargaPorCartucho * cartuchos + (armaUsada.recargaFin || 0)
+              : armaUsada.reloadTime);
 
             this.broadcast(paqueteRecargaVisual, server);
           } // Cerramos condicional de validación de rol con arma

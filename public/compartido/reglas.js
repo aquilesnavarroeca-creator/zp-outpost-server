@@ -123,6 +123,10 @@ export const ETIQUETAS_SLOT = {
 //   magSize / resMax .......... cargador y reserva
 //   fireRate .................. segundos entre disparos
 //   reloadTime ................ segundos de recarga
+//   recargaPorCartucho ........ (opcional) carga de a un cartucho, como las escopetas de CS 1.6: segundos que tarda cada uno.
+//                               recargaInicio = segundos antes del primero; recargaFin = segundos para volver a la posición de
+//                               tiro. Con algún cartucho adentro se puede disparar a mitad de la carga, y eso la corta.
+//                               reloadTime tiene que ser el total con el cargador vacío (inicio + cartuchos + fin)
 //   auto ...................... true = automática, false = semiautomática
 //   recoilMult ................ multiplicador de retroceso en primera persona
 //   familiaAnim ............... set de animaciones del modelo de jugador ("carbine", "onehanded", ...)
@@ -213,6 +217,7 @@ export const CATALOGO_ARMAS = {
   }, // Cerramos el contenedor objeto superpuesta410
 
   // Abrimos el contenedor objeto de la escopeta Negra de combate: los mismos números que la Recortada, con cargador de 5
+  // que se carga de a un cartucho (tiempos de la escopeta automática de CS 1.6)
   negra410: {
     id: "negra410",
     nombre: "ESCOPETA NEGRA DE COMBATE",
@@ -224,10 +229,13 @@ export const CATALOGO_ARMAS = {
     perdigones: 8,
     empujePorDisparo: 3,
     dispersion: 0.052,
-    magSize: 5,                // en la recarga se ven dos cartuchos (tiene dos caños), pero carga los cinco
+    magSize: 5,
     resMax: 32,
     fireRate: 0.26,
-    reloadTime: 2.4,
+    reloadTime: 2.4,           // con el cargador vacío: 0.55 + 5 × 0.30 + 0.35
+    recargaInicio: 0.55,
+    recargaPorCartucho: 0.30,
+    recargaFin: 0.35,
     auto: false,
     recoilMult: 2.4,
     calibre: "5 TIROS · CAL. 410",
