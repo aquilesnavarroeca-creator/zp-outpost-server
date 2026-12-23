@@ -166,12 +166,14 @@ export const CATALOGO_ARMAS = {
     minLevel: 1
   }, // Cerramos el contenedor objeto ak47
 
-  // Abrimos el contenedor objeto de la pistola Desert Eagle (slot secundario, modelos .gltf de CS 1.6)
+  // Abrimos el contenedor objeto de la pistola Desert Eagle (slot secundario). El modelo es el "Fuerzas especiales" del cliente
+  // (js/motor/deagle-procedural.js); el disparo usa las grabaciones de CS 1.6
   deagle: {
     id: "deagle",
     nombre: "DESERT EAGLE",
     slot: "secondary",
     familiaAnim: "onehanded",
+    procedural: "deagle",
     damage: 65,
     headshotDamage: 155,
     magSize: 7,
@@ -181,11 +183,6 @@ export const CATALOGO_ARMAS = {
     auto: false,
     recoilMult: 1.75,
     calibre: "SEMI · .50 AE",
-    // Abrimos contenedor objeto modelos con las rutas .gltf de primera y tercera persona
-    modelos: {
-      v: "models/armas/v_deagleout.gltf",
-      p: "models/armas/p_deagleout.gltf"
-    }, // Cerramos contenedor objeto modelos
     // Abrimos contenedor objeto sonidos de la Desert Eagle (la recarga usa el sonido sintetizado)
     sonidos: {
       disparo: ["sounds/armas/deagle-1.wav", "sounds/armas/deagle-2.wav"]
