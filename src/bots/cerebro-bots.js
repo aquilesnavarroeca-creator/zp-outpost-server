@@ -117,7 +117,7 @@ export const AJUSTES_BOTS = {
   distanciaSaltos: 700,       // empiezan a saltar cuando el humano que ven está a menos de esto
   // --- Equilibrio de rondas: si los zombies ganan seguido, los bots zombies juegan un poco peor y los humanos
   // un poco mejor (y al revés), para que las rondas queden parejas. 0 = sin ayuda; positivo = ayuda a los humanos
-  equilibrioInicial: { infection: 0.3, nemesis: -0.4, survivor: 1.3 },
+  equilibrioInicial: { infection: 0.3, nemesis: -0.4, survivor: 0.5 },
   equilibrioPaso: 0.2,
   equilibrioRango: [-1.5, 1.5],
   // --- Survivor: el bot que queda solo contra todos con la M249. Sea de la clase que sea juega como un veterano: apunta mejor que

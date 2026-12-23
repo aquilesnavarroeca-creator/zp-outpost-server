@@ -69,7 +69,7 @@ export const STATS_BASE_POR_ROL = {
     knockbackMult: 0.70,
     damageMult: 1.6,
     baseHp: 1000,
-    hpPerZombie: 100,
+    hpPerZombie: 250,
     clawRange: 0,
     clawDamage: 0,
     canInfect: false,
