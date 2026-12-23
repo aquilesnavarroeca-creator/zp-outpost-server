@@ -135,12 +135,14 @@ export const ETIQUETAS_SLOT = {
 //                               los que falten usan el sonido sintetizado del juego
 //   minLevel .................. nivel mínimo para elegirla en el menú
 export const CATALOGO_ARMAS = {
-  // Abrimos el contenedor objeto del AK-47 (slot primario, modelos .gltf de CS 1.6)
+  // Abrimos el contenedor objeto del AK-47 (slot primario). El modelo es el "Clásica de guerra" del cliente (js/motor/ak47-procedural.js);
+  // los sonidos son las grabaciones de CS 1.6
   ak47: {
     id: "ak47",
     nombre: "AK-47",
     slot: "primary",
     familiaAnim: "ak47",
+    procedural: "ak47",
     damage: 48,
     headshotDamage: 110,
     magSize: 30,
@@ -150,11 +152,6 @@ export const CATALOGO_ARMAS = {
     auto: true,
     recoilMult: 1.25,
     calibre: "AUTO · 7.62",
-    // Abrimos contenedor objeto modelos con las rutas .gltf de primera y tercera persona
-    modelos: {
-      v: "models/armas/v_ak47out.gltf",
-      p: "models/armas/p_ak47out.gltf"
-    }, // Cerramos contenedor objeto modelos
     // Abrimos contenedor objeto sonidos del AK-47 (CS 1.6)
     sonidos: {
       disparo: ["sounds/armas/ak47-1.wav", "sounds/armas/ak47-2.wav"],
