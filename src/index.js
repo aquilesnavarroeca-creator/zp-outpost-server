@@ -962,10 +962,11 @@ export class ZombieRoom extends DurableObject {
       if (armaAtacante.recargaPorCartucho > 0) player.recargandoHasta = 0;
       else if (player.recargandoHasta && ahoraSeg < player.recargandoHasta - 0.15) return null;
       // Abrimos condicional: en un arma muy rápida (cadenciaExacta) la red junta de a dos o tres impactos y el mínimo entre uno y
-      // otro los descartaba. Ahí se controla el promedio: hasta 0.15 s de adelanto, y a la larga nunca más que su cadencia
+      // otro los descartaba. Ahí se controla el promedio: hasta 0.15 s de adelanto (o dos balas, si el arma es más lenta: la M4),
+      // y a la larga nunca más que su cadencia
       if (armaAtacante.cadenciaExacta) {
         const turno = player.proximoHitBalaEn || 0;
-        if (ahoraSeg < turno - 0.15) return null;
+        if (ahoraSeg < turno - Math.max(0.15, armaAtacante.fireRate * 2)) return null;
         player.proximoHitBalaEn = Math.max(ahoraSeg, turno) + armaAtacante.fireRate * 0.95;
       } else {
         const cadenciaMin = (armaAtacante.fireRate || 0.08) * 0.65;

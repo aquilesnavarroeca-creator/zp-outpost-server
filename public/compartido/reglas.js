@@ -263,6 +263,28 @@ export const CATALOGO_ARMAS = {
     minLevel: 3
   }, // Cerramos el contenedor objeto mac10
 
+  // Abrimos el contenedor objeto de la M4 con silenciador (nivel 4): fusil preciso. Pega un poco menos que la AK-47 pero patea
+  // bastante menos, así que rinde mejor de lejos (sale de recoilMult). Suena bajo y los demás no le ven el fogonazo.
+  // El modelo, la recarga y los sonidos están en el cliente (js/motor/m4-procedural.js)
+  m4: {
+    id: "m4",
+    nombre: "M4 CON SILENCIADOR",
+    slot: "primary",
+    familiaAnim: "ak47",
+    procedural: "m4",
+    damage: 42,
+    headshotDamage: 100,
+    magSize: 30,
+    resMax: 90,
+    fireRate: 0.09,            // 667 disparos por minuto
+    cadenciaExacta: true,
+    reloadTime: 2.5,
+    auto: true,
+    recoilMult: 0.85,
+    calibre: "AUTO · 5.56",
+    minLevel: 4
+  }, // Cerramos el contenedor objeto m4
+
   // Abrimos el contenedor objeto de la Granada de Fuego (slot granada). No dispara: se sostiene el clic para sacar el
   // seguro y al soltar se tira. El servidor simula el vuelo con la colisión del mapa y prende fuego a los zombies
   fuego: {
