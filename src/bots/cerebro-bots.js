@@ -120,6 +120,7 @@ export const AJUSTES_BOTS = {
   equilibrioInicial: { infection: 0.3, nemesis: -0.4, survivor: 0.5 },
   equilibrioPaso: 0.2,
   equilibrioRango: [-1.5, 1.5],
+  equilibrioNemesisVivo: 0.1, // ronda Nemesis que termina por tiempo con él vivo: ayuda un poco a los humanos
   // --- Survivor: el bot que queda solo contra todos con la M249. Sea de la clase que sea juega como un veterano: apunta mejor que
   // un bot humano común (no lo afectan la presión ni moverse) y tira ráfagas largas. Si no, con un zombie encima fallaba la mitad
   // de los tiros y la ronda duraba 20 segundos
@@ -357,7 +358,12 @@ export class GestorBotsZP {
     const [min, max] = AJUSTES_BOTS.equilibrioRango;
     const modo = this.sala.roundMode || "infection";
     let e = this.equilibrio;
-    if (ganador === "ZOMBIES") e = Math.min(max, e + AJUSTES_BOTS.equilibrioPaso);
+    // Si se acabó el tiempo con el Nemesis vivo, los humanos aguantaron pero no pudieron con él: no es motivo para jugar peor. Antes
+    // contaba como una victoria más y ronda a ronda les bajaba la puntería, hasta que matarlo era imposible
+    const nemesisVivo = modo === "nemesis" && ganador === "HUMANS"
+      && [...this.sala.players.values()].some((p) => p.role === ROLES.NEMESIS && p.alive);
+    if (nemesisVivo) e = Math.min(max, e + AJUSTES_BOTS.equilibrioNemesisVivo);
+    else if (ganador === "ZOMBIES") e = Math.min(max, e + AJUSTES_BOTS.equilibrioPaso);
     else if (ganador === "HUMANS") e = Math.max(min, e - AJUSTES_BOTS.equilibrioPaso);
     this.equilibrios[modo] = e;
     console.log(`[BOT] Equilibrio de bots (${modo}): ${e.toFixed(2)} (ganó ${ganador})`);
