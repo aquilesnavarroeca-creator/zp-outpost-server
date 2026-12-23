@@ -3,7 +3,7 @@
 // Se mueven con la misma física de CS 1.6 que el cliente y siguen la red de caminos del mapa.
 // Para que parezcan personas: cada bot tiene su "perfil" (reflejos, puntería, torpeza...), solo sabe lo que ve
 // u oye (nada de ver a través de las paredes), cambia de arma y a veces se equivoca en los saltos.
-import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, CONFIG_MUNICION, CLASES_ZOMBIES_SERVIDOR, CLASES_HUMANOS_SERVIDOR } from "../config.js";
+import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, obtenerArmaDeRol, CONFIG_MUNICION, CLASES_ZOMBIES_SERVIDOR, CLASES_HUMANOS_SERVIDOR } from "../config.js";
 import { simularMovimientoCS, tocaEscaleraBsp } from "./colision-bsp.js";
 import { crearNavegacionBots } from "./navegacion.js";
 import { DATOS_MAPA_ZM_OUTPOST } from "./mapa-zm_outpost.js";
@@ -117,9 +117,13 @@ export const AJUSTES_BOTS = {
   distanciaSaltos: 700,       // empiezan a saltar cuando el humano que ven está a menos de esto
   // --- Equilibrio de rondas: si los zombies ganan seguido, los bots zombies juegan un poco peor y los humanos
   // un poco mejor (y al revés), para que las rondas queden parejas. 0 = sin ayuda; positivo = ayuda a los humanos
-  equilibrioInicial: { infection: 0.3, nemesis: -0.4 },
+  equilibrioInicial: { infection: 0.3, nemesis: -0.4, survivor: 0.3 },
   equilibrioPaso: 0.2,
   equilibrioRango: [-1.5, 1.5],
+  // --- Survivor: el bot que queda solo contra todos con la M249. Sea de la clase que sea juega como un veterano: apunta mejor que
+  // un bot humano común (no lo afectan la presión ni moverse) y tira ráfagas largas. Si no, con un zombie encima fallaba la mitad
+  // de los tiros y la ronda duraba 20 segundos
+  survivor: { punteriaCerca: 0.88, punteriaLejos: 0.28 },
   // --- Errores humanos (todos)
   probAFK: 0.12,              // probabilidad por ronda de quedarse AFK un rato
   afkDuracionSeg: [8, 25],
@@ -243,6 +247,16 @@ function crearPerfil(clase) {
     paciencia: azar(0.6, 2.2)
   };
 } // Cerramos función crearPerfil
+
+// Abrimos función: la personalidad que usa un bot mientras es el Survivor. Es la de un veterano sin errores ni pánico, con las
+// ráfagas largas de una ametralladora; al dejar de serlo recupera la suya (ver alCambiarRol)
+function crearPerfilSurvivor(propio) {
+  return {
+    ...crearPerfil("experto"),
+    principal: propio.principal, velocidad: 1, reaccion: 0.25, punteria: 1, probCabeza: 0.12, presionPunteria: 1, panico: 0,
+    errores: 0, cambiaRapido: true, rafaga: [18, 40], pausaRafaga: [0.1, 0.25]
+  };
+} // Cerramos función crearPerfilSurvivor
 
 // Abrimos la clase que maneja a todos los bots de una sala
 export class GestorBotsZP {
@@ -435,10 +449,12 @@ export class GestorBotsZP {
   } // Cerramos método quitarUnBot
 
   // Abrimos método: ubica a un jugador real en un spawn libre del mapa (evita posición vieja al revivir)
-  ubicarJugadorEnSpawn(player) {
+  // ("spawns": lista opcional de spawns permitidos)
+  ubicarJugadorEnSpawn(player, spawns = null) {
     const nav = this.navegacion();
     if (!nav || !nav.spawns.length) return;
-    const nodo = nav.spawns[Math.floor(Math.random() * nav.spawns.length)];
+    const lista = spawns && spawns.length ? spawns : nav.spawns;
+    const nodo = lista[Math.floor(Math.random() * lista.length)];
     const c = nav.centroNodo(nodo);
     const agachado = nav.esAgachado(nodo);
     const m = nav.aMundo([c[0], c[1], c[2] + (agachado ? OJOS_AGACHADO : OJOS_PARADO)]);
@@ -452,13 +468,40 @@ export class GestorBotsZP {
     this.historialPos.delete(player.id);
   } // Cerramos método ubicarJugadorEnSpawn
 
+  // Abrimos método: manda a un jugador (bot o persona) a uno de los spawns más alejados de "otro" (la mitad más lejana del mapa).
+  // En la ronda Survivor los que estaban al lado de él se convierten en zombies: sin esto le pegaban antes de que pudiera reaccionar
+  ubicarLejosDe(player, otro) {
+    const nav = this.navegacion();
+    if (!nav || !nav.spawns.length) return;
+    const o = this.origenDe(otro);
+    const distancia = (n) => { const q = nav.punto(n); return Math.hypot(q[0] - o[0], q[1] - o[1]); };
+    const lejanos = [...nav.spawns].sort((a, b) => distancia(b) - distancia(a)).slice(0, Math.ceil(nav.spawns.length / 2));
+    const cerebro = this.cerebroDe(player);
+    if (cerebro) this.reubicar(cerebro, true, lejanos);
+    else this.ubicarJugadorEnSpawn(player, lejanos);
+  } // Cerramos método ubicarLejosDe
+
   // Abrimos método: limpia estado residual de un bot cuando cambia de rol en vivo (infección / Primer Zombie / Nemesis)
   alCambiarRol(player) {
     const cerebro = this.cerebroDe(player);
     if (!cerebro) return;
     this.olvidarRutas(cerebro);
-    cerebro.bunker = -1;
-    cerebro.puesto = -1;
+    // Abrimos condicional: el que sale Survivor juega como veterano; el que deja de serlo vuelve a su personalidad (con la
+    // escopeta como arma principal si la desbloqueó en el medio)
+    if (player.role === ROLES.SURVIVOR) {
+      cerebro.perfilPropio ||= cerebro.perfil;
+      cerebro.perfil = crearPerfilSurvivor(cerebro.perfilPropio);
+      cerebro.errorEn = Infinity; cerebro.errorHasta = 0; cerebro.afkEn = Infinity; cerebro.afkHasta = 0;
+    } else if (cerebro.perfilPropio) {
+      cerebro.perfilPropio.principal = cerebro.perfil.principal;
+      cerebro.perfil = cerebro.perfilPropio;
+      cerebro.perfilPropio = null;
+    } // Cerramos condicional de personalidad
+    // El Survivor se queda en el bunker que ya había elegido (salir a buscar otro lo dejaría a mitad de camino contra todos)
+    if (player.role !== ROLES.SURVIVOR || cerebro.bunker < 0) {
+      cerebro.bunker = -1;
+      cerebro.puesto = -1;
+    }
     cerebro.objetivo = null;
     cerebro.memoria.clear();
     cerebro.vistoDesde.clear();
@@ -480,12 +523,20 @@ export class GestorBotsZP {
     cerebro.mirarObjetivoId = null;
     if (esRolHumano(player.role) && player.weapon) {
       cerebro.arma = player.weapon;
+      // El Survivor recibe la M249 con la caja llena (la munición de las otras armas ya la tenía desde el inicio de la ronda)
+      const propia = obtenerArmaDeRol(player.role);
+      if (propia) {
+        (cerebro.municion ||= {})[propia.id] = propia.magSize || 30;
+        (cerebro.reserva ||= {})[propia.id] = (CONFIG_MUNICION && CONFIG_MUNICION.modo) === "normal" ? (propia.resMax || 90) : Infinity;
+      }
     }
   } // Cerramos método alCambiarRol
 
   // Abrimos método: pone al bot en un spawn al azar del mapa (inicio de ronda o respawn de zombie)
-  reubicar(cerebro, esRespawn = false) {
+  // ("spawns": lista opcional de spawns permitidos)
+  reubicar(cerebro, esRespawn = false, spawns = null) {
     const nav = this.navegacion();
+    const lista = spawns && spawns.length ? spawns : nav.spawns;
     // Al teletransportarse, cualquier camino pedido desde la posición vieja ya no sirve
     this.olvidarRutas(cerebro);
     // Tampoco sirve su posición vieja para estimar la velocidad (daría un pico falso)
@@ -502,9 +553,9 @@ export class GestorBotsZP {
     cerebro.trabasBunker = 0;
     cerebro.pistaNodo = -1;
     // Un spawn donde no haya nadie parado
-    let nodo = nav.spawns[Math.floor(Math.random() * nav.spawns.length)];
+    let nodo = lista[Math.floor(Math.random() * lista.length)];
     for (let i = 0; i < 12 && this.chocaConJugador(cerebro, nav.centroNodo(nodo), nav.esAgachado(nodo)); i++) {
-      nodo = nav.spawns[Math.floor(Math.random() * nav.spawns.length)];
+      nodo = lista[Math.floor(Math.random() * lista.length)];
     }
     const c = nav.centroNodo(nodo);
     const e = cerebro.est;
@@ -1519,7 +1570,7 @@ export class GestorBotsZP {
         // Vuelve al arma que tenía en la mano
         cerebro.tiroGranada = null;
         cerebro.arma = null;
-        this.cambiarArma(socketFalso, cerebro, tiro.armaAnterior || cerebro.perfil.principal, ahora);
+        this.cambiarArma(socketFalso, cerebro, tiro.armaAnterior || this.armaPrincipal(cerebro), ahora);
         cerebro.cambioHasta = ahora + azar(0.32, 0.48);
         return false;
       } // Cerramos condicional de fases del tiro
@@ -2063,9 +2114,15 @@ export class GestorBotsZP {
     this.sala.broadcast({ type: "weapon_switch", id: p.id, weapon: id, slot: arma.slot }, socketFalso);
   } // Cerramos método cambiarArma
 
+  // Abrimos método: el arma principal de este bot (la de su rol si tiene una propia, como el Survivor; si no, la que prefiere)
+  armaPrincipal(cerebro) {
+    const propia = obtenerArmaDeRol(cerebro.player.role);
+    return propia ? propia.id : cerebro.perfil.principal;
+  } // Cerramos método armaPrincipal
+
   // Abrimos método: la otra arma que lleva encima (principal + Desert; si la principal es la Desert, el AK)
   armaAlterna(cerebro, id) {
-    const principal = cerebro.perfil.principal;
+    const principal = this.armaPrincipal(cerebro);
     if (id === "deagle") return principal === "deagle" ? "ak47" : principal;
     return "deagle";
   } // Cerramos método armaAlterna
@@ -2080,7 +2137,7 @@ export class GestorBotsZP {
       cerebro.recargandoArma = null;
       cerebro.umbralRecarga = azar(0.4, 0.7);
     }
-    const principal = cerebro.perfil.principal;
+    const principal = this.armaPrincipal(cerebro);
     const otraEnMano = this.armaAlterna(cerebro, cerebro.arma);
     const escopeta = AJUSTES_BOTS.armaEscopeta;
     // Arma en mano sin balas ni reserva (modo "normal"): cualquier clase y a cualquier distancia saca la otra si tiene
@@ -2185,6 +2242,7 @@ export class GestorBotsZP {
     if ((cerebro.municion[cerebro.arma] || 0) <= 0) return;
     // Reflejos propios: cada bot tarda distinto en reaccionar desde que lo vio
     const desde = cerebro.vistoDesde.get(enemigo.jugador.id);
+    const esSurvivor = p.role === ROLES.SURVIVOR;
     if (desde === undefined || ahora - desde < cerebro.perfil.reaccion * (1 - 0.25 * this.equilibrio)) return;
     if (ahora < cerebro.proximoDisparo) return;
     // Umbral amplio (30°): los bots disparan ráfagas aunque la mira humana esté todavía alcanzando a un Nemesis rápido
@@ -2241,11 +2299,12 @@ export class GestorBotsZP {
     if (cerebro.bunker >= 0) this.alertas.set(cerebro.bunker, { o: [posEnemigo[0], posEnemigo[1], posEnemigo[2] + 10], t: ahora });
 
     const t = Math.min(1, distEnemigo / 2000);
-    let prob = (AJUSTES_BOTS.punteriaCerca + (AJUSTES_BOTS.punteriaLejos - AJUSTES_BOTS.punteriaCerca) * t) * cerebro.perfil.punteria;
+    const punteria = esSurvivor ? AJUSTES_BOTS.survivor : AJUSTES_BOTS;
+    let prob = (punteria.punteriaCerca + (punteria.punteriaLejos - punteria.punteriaCerca) * t) * cerebro.perfil.punteria;
     if (esPistola) prob *= 1.15;
     if (esEscopeta) prob *= 1.35; // la nube de perdigones perdona errores de puntería
-    if (balaEnRafaga > 4) prob *= 0.8; // el retroceso abre la ráfaga (incluida la última bala)
-    if (!cerebro.quieto) prob *= 0.7;
+    if (balaEnRafaga > 4 && !esSurvivor) prob *= 0.8; // el retroceso abre la ráfaga (incluida la última bala)
+    if (!cerebro.quieto && !esSurvivor) prob *= 0.7;
     if (!cerebro.est.enSuelo) prob *= 0.5;                       // saltando no se apunta bien
     if (cerebro.bajoPresion) prob *= cerebro.perfil.presionPunteria; // bajo presión pierde puntería
     prob *= 1 + 0.4 * this.equilibrio;
@@ -2258,7 +2317,9 @@ export class GestorBotsZP {
     // Lo que cruza de costado y lo que salta (bunny hop) cuesta seguirlo
     const lateral = Math.abs((v[0] * ly - v[1] * lx) / lh) + Math.abs(v[2]) * 0.5;
     const angular = lateral / Math.max(100, distEnemigo);
-    prob /= 1 + angular * (AJUSTES_BOTS.seguimientoLateral[cerebro.perfil.clase] || 1.5);
+    // (encima del Survivor el blanco ocupa toda la mira: que se mueva de costado ya no lo salva)
+    const costado = esSurvivor ? Math.min(1, distEnemigo / 400) : 1;
+    prob /= 1 + angular * costado * (AJUSTES_BOTS.seguimientoLateral[cerebro.perfil.clase] || 1.5);
     // Coherencia visual: cuanto más corrida esté la mira humana del blanco, menor chance de acertar
     prob *= Math.max(0.45, 1 - (cerebro.desvioMirada || 0) * 1.4);
     this.anotar(cerebro, "tiros");

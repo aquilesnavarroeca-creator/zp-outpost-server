@@ -672,7 +672,7 @@ export class ZombieRoom extends DurableObject {
       if (this.roundState === "PLAYING") {
         // Abrimos condicional: si se agotó el tiempo ganan los Humanos; si no, transmitimos el reloj
         if (this.roundTimer <= 0) {
-          this.finalizarRonda("HUMANS", "¡LOS HUMANOS SOBREVIVIERON AL TIEMPO!");
+          this.finalizarRonda("HUMANS", obtenerConfigModo(this.roundMode).winTimeText || "¡LOS HUMANOS SOBREVIVIERON AL TIEMPO!");
         } else {
           // Abrimos el contenedor objeto paqueteJuego
           const paqueteJuego = {
@@ -770,6 +770,7 @@ export class ZombieRoom extends DurableObject {
     let zombiesVivos = 0;
     let zombiesEsperandoRespawn = 0;
     const candidatosHumanos = [];
+    const candidatosZombies = [];
 
     // Abrimos bucle sobre todos los jugadores para contar vivos por bando y respawns pendientes
     for (const p of this.players.values()) {
@@ -784,6 +785,7 @@ export class ZombieRoom extends DurableObject {
       // Abrimos condicional de conteo por bando
       if (esRolZombie(p.role)) {
         zombiesVivos++;
+        candidatosZombies.push(p);
       } else if (esRolHumano(p.role)) {
         humanosVivos++;
         candidatosHumanos.push(p);
@@ -801,8 +803,12 @@ export class ZombieRoom extends DurableObject {
 
     // Caso 2: no quedan humanos vivos
     if (humanosVivos === 0 && (zombiesVivos > 0 || zombiesEsperandoRespawn > 0)) {
-      // Si fue por desconexión del último humano, no regalamos victoria al bando zombie/nemesis
+      // Si fue por desconexión del último humano, no regalamos victoria al bando zombie/nemesis (en la ronda Survivor, otro
+      // toma su lugar si alcanza la gente)
       if (opciones.porDesconexion) {
+        if (typeof moduloModo.alDesconectarUltimoHumano === "function" && moduloModo.alDesconectarUltimoHumano(this, candidatosZombies)) {
+          return;
+        }
         this.finalizarRonda("NONE", "RONDA CANCELADA: SE FUE EL ÚLTIMO HUMANO");
       } else {
         this.finalizarRonda("ZOMBIES", modoCfg.winZombiesText || "¡LOS ZOMBIES GANARON LA RONDA!");
@@ -1399,7 +1405,7 @@ export class ZombieRoom extends DurableObject {
           return;
         } // Cerramos condicional 'scoreboard_req'
 
-        // Abrimos condicional 'force_mode': permite forzar Nemesis o Infección en la próxima ronda (pruebas, con throttle)
+        // Abrimos condicional 'force_mode': permite forzar Nemesis, Survivor o Infección en la próxima ronda (pruebas, con throttle)
         // Solo lo acepta con la clave secreta CLAVE_PRUEBAS del Worker: antes lo podía mandar cualquier jugador.
         // Si la clave no está configurada, no lo acepta de nadie.
         if (msg.type === "force_mode") {

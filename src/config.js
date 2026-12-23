@@ -110,6 +110,22 @@ export const CONFIG_MODOS = {
     winHumansText: "¡LOS HUMANOS DERROTARON AL NEMESIS!"
   }, // Cerramos contenedor objeto nemesis
 
+  // Abrimos contenedor objeto del modo Survivor (1 Humano con la M249 vs todos los demás convertidos en Zombies, sin respawn)
+  survivor: {
+    id: "survivor",
+    nombre: "SURVIVOR",
+    minPlayers: 6,
+    chance: 0.20, // 1 de cada 5 rondas cuando hay 6 o más jugadores (los bots cuentan)
+    lateJoinRole: ROLES.SPECTATOR,
+    respawnZombies: false,
+    respawnDelaySeconds: 0,
+    allowInfection: false,
+    replacementZombieRole: ROLES.ZOMBIE,
+    winZombiesText: "¡LOS ZOMBIES ACABARON CON EL SURVIVOR!",
+    winHumansText: "¡EL SURVIVOR ELIMINÓ A TODOS LOS ZOMBIES!",
+    winTimeText: "¡EL SURVIVOR AGUANTÓ HASTA EL FINAL!"
+  }, // Cerramos contenedor objeto survivor
+
   // Abrimos contenedor objeto del modo Swarm (reservado para futuro)
   swarm: {
     id: "swarm",
@@ -188,7 +204,8 @@ export function calcularStatsJugador(player, opciones = {}) {
     const humanosPresentes = Math.max(1, opciones.humanCount || 1);
     maxHp = baseRol.baseHp + humanosPresentes * baseRol.hpPerHuman;
   } else if (rol === ROLES.SURVIVOR) {
-    maxHp = baseRol.baseHp;
+    const zombiesPresentes = Math.max(1, opciones.zombieCount || 1);
+    maxHp = baseRol.baseHp + zombiesPresentes * baseRol.hpPerZombie;
   } // Cerramos condicional de cálculo de stats por rol
 
   // Abrimos el contenedor objeto statsFinales que se envía al cliente y se usa para validar en el servidor
