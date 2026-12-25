@@ -78,14 +78,17 @@ export const obtenerArmaServidor = obtenerArma;
 
 // === INICIO: Configuración de Modos de Juego ===
 
-// Abrimos el contenedor objeto CONFIG_MODOS con las reglas, mínimos y probabilidades de cada modo
+// Cuántas rondas son especiales (0.35 = 35 de cada 100); el resto son de Infección. Los modos especiales se reparten este número en partes
+// iguales: si se agrega uno nuevo, entra acá adentro y no le saca lugar a la Infección
+export const PROBABILIDAD_RONDA_ESPECIAL = 0.35;
+
+// Abrimos el contenedor objeto CONFIG_MODOS con las reglas y los mínimos de cada modo
 export const CONFIG_MODOS = {
   // Abrimos contenedor objeto del modo Infección (modo base por defecto)
   infection: {
     id: "infection",
     nombre: "INFECCIÓN",
     minPlayers: 2,
-    chance: 1.0,
     lateJoinRole: ROLES.SPECTATOR,
     respawnZombies: true,
     respawnDelaySeconds: 5,
@@ -99,8 +102,7 @@ export const CONFIG_MODOS = {
   nemesis: {
     id: "nemesis",
     nombre: "NEMESIS",
-    minPlayers: 6,
-    chance: 0.25, // 25% de probabilidad cuando hay 6 o más jugadores (se puede forzar con 2 para pruebas)
+    minPlayers: 6, // los bots cuentan
     lateJoinRole: ROLES.SPECTATOR,
     respawnZombies: false,
     respawnDelaySeconds: 0,
@@ -114,8 +116,7 @@ export const CONFIG_MODOS = {
   survivor: {
     id: "survivor",
     nombre: "SURVIVOR",
-    minPlayers: 6,
-    chance: 0.20, // 1 de cada 5 rondas cuando hay 6 o más jugadores (los bots cuentan)
+    minPlayers: 6, // los bots cuentan
     lateJoinRole: ROLES.SPECTATOR,
     respawnZombies: false,
     respawnDelaySeconds: 0,
@@ -130,8 +131,7 @@ export const CONFIG_MODOS = {
   armageddon: {
     id: "armageddon",
     nombre: "ARMAGEDDON",
-    minPlayers: 8,
-    chance: 0.10, // 1 de cada 10 rondas cuando hay 8 o más jugadores (los bots cuentan)
+    minPlayers: 8, // los bots cuentan
     lateJoinRole: ROLES.SPECTATOR,
     respawnZombies: false,
     respawnDelaySeconds: 0,
@@ -147,7 +147,6 @@ export const CONFIG_MODOS = {
     id: "swarm",
     nombre: "SWARM",
     minPlayers: 4,
-    chance: 0,
     lateJoinRole: ROLES.SPECTATOR,
     respawnZombies: true,
     respawnDelaySeconds: 5,

@@ -1,10 +1,11 @@
 // src/modes/index.js — Registro central y sorteo de modos de juego
+import { PROBABILIDAD_RONDA_ESPECIAL } from "../config.js";
 import { modoInfection } from "./infection.js";
 import { modoNemesis } from "./nemesis.js";
 import { modoSurvivor } from "./survivor.js";
 import { modoArmageddon } from "./armageddon.js";
 
-// Abrimos el contenedor objeto REGISTRO_MODOS con los modos implementados
+// Abrimos el contenedor objeto REGISTRO_MODOS con los modos implementados (al sumar uno acá, ya entra en el sorteo de rondas especiales)
 export const REGISTRO_MODOS = {
   [modoInfection.id]: modoInfection,
   [modoNemesis.id]: modoNemesis,
@@ -26,17 +27,9 @@ export function elegirModoParaRonda(totalJugadores, modoForzado = null) {
     return REGISTRO_MODOS[modoForzado];
   } // Cerramos condicional de modo forzado
 
-  // Un solo sorteo para las rondas especiales: así la probabilidad de cada una es la que dice su configuración, sin que
-  // una le quite lugar a la otra
-  const sorteo = Math.random();
-  let acumulado = 0;
-  // Abrimos bucle sobre las rondas especiales con cupo suficiente
-  for (const modo of [modoNemesis, modoSurvivor, modoArmageddon]) {
-    if (totalJugadores < modo.config.minPlayers) continue;
-    acumulado += modo.config.chance;
-    if (sorteo < acumulado) return modo;
-  } // Cerramos bucle de rondas especiales
-
-  // Por defecto arrancamos en modo Infección
-  return modoInfection;
+  // Todos los modos registrados menos Infección son especiales, si hay jugadores suficientes para jugarlos
+  const especiales = Object.values(REGISTRO_MODOS).filter((modo) => modo !== modoInfection && totalJugadores >= modo.config.minPlayers);
+  // Primero se sortea si la ronda es especial y después cuál, con la misma chance para cada uno
+  if (!especiales.length || Math.random() >= PROBABILIDAD_RONDA_ESPECIAL) return modoInfection;
+  return especiales[Math.floor(Math.random() * especiales.length)];
 } // Cerramos la función elegirModoParaRonda
