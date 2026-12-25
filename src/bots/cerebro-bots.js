@@ -117,7 +117,7 @@ export const AJUSTES_BOTS = {
   distanciaSaltos: 700,       // empiezan a saltar cuando el humano que ven está a menos de esto
   // --- Equilibrio de rondas: si los zombies ganan seguido, los bots zombies juegan un poco peor y los humanos
   // un poco mejor (y al revés), para que las rondas queden parejas. 0 = sin ayuda; positivo = ayuda a los humanos
-  equilibrioInicial: { infection: 0.3, nemesis: -0.4, survivor: 0.5 },
+  equilibrioInicial: { infection: 0.3, nemesis: -0.4, survivor: 0.5, armageddon: -0.65 },
   equilibrioPaso: 0.2,
   equilibrioRango: [-1.5, 1.5],
   equilibrioNemesisVivo: 0.1, // ronda Nemesis que termina por tiempo con él vivo: ayuda un poco a los humanos
@@ -486,6 +486,52 @@ export class GestorBotsZP {
     if (cerebro) this.reubicar(cerebro, true, lejanos);
     else this.ubicarJugadorEnSpawn(player, lejanos);
   } // Cerramos método ubicarLejosDe
+
+  // Abrimos método: "cantidad" de lugares para aparecer parado alrededor de unos spawns, sin que dos jugadores queden encimados
+  lugaresJunto(spawns, cantidad) {
+    const nav = this.navegacion();
+    const lugares = [...spawns];
+    const ojos = (n) => { const q = nav.punto(n); return [q[0], q[1], q[2] + OJOS_PARADO]; };
+    // Abrimos bucle: una vuelta por cada spawn, sumando de a un lugar por vuelta a la vista de él, hasta completar
+    for (let sumo = true; sumo && lugares.length < cantidad;) {
+      sumo = false;
+      for (const s of spawns) {
+        if (lugares.length >= cantidad) break;
+        const [x, y, z] = nav.punto(s);
+        const nodo = nav.nodosCerca(x, y, z, 220, 24).find((n) => !nav.esAgachado(n) && nav.seVen(ojos(s), ojos(n))
+          && lugares.every((o) => { const a = nav.punto(o), b = nav.punto(n); return Math.hypot(a[0] - b[0], a[1] - b[1]) >= 64; }));
+        if (nodo !== undefined) { lugares.push(nodo); sumo = true; }
+      }
+    } // Cerramos bucle de lugares
+    return lugares;
+  } // Cerramos método lugaresJunto
+
+  // Abrimos método: pone a dos bandos frente a frente, cada uno en una punta del mapa (cuál le toca es al azar) y mirando hacia la otra
+  ubicarEnfrentados(bandoA, bandoB) {
+    const nav = this.navegacion();
+    if (!nav || nav.spawns.length < 2) return;
+    // El eje más largo del mapa, según los spawns
+    const largo = (eje) => { const v = nav.spawns.map((n) => nav.punto(n)[eje]); return Math.max(...v) - Math.min(...v); };
+    const eje = largo(0) >= largo(1) ? 0 : 1;
+    const orden = [...nav.spawns].sort((a, b) => nav.punto(a)[eje] - nav.punto(b)[eje]);
+    const porPunta = Math.max(1, Math.floor(orden.length / 4)); // el cuarto más alejado de cada lado (en zm_outpost, a 22 metros o más)
+    const puntas = [orden.slice(0, porPunta), orden.slice(-porPunta)];
+    if (Math.random() < 0.5) puntas.reverse();
+    // Abrimos bucle de bandos
+    for (const [bando, propios, ajenos] of [[bandoA, puntas[0], puntas[1]], [bandoB, puntas[1], puntas[0]]]) {
+      const lugares = this.lugaresJunto(propios, bando.length);
+      const frente = nav.aMundo(nav.punto(ajenos[Math.floor(ajenos.length / 2)]));
+      bando.forEach((p, i) => {
+        const lugar = [lugares[i % lugares.length]];
+        const cerebro = this.cerebroDe(p);
+        if (cerebro) this.reubicar(cerebro, true, lugar);
+        else {
+          this.ubicarJugadorEnSpawn(p, lugar);
+          p.yaw = Math.atan2(p.x - frente.x, p.z - frente.z);
+        }
+      });
+    } // Cerramos bucle de bandos
+  } // Cerramos método ubicarEnfrentados
 
   // Abrimos método: limpia estado residual de un bot cuando cambia de rol en vivo (infección / Primer Zombie / Nemesis)
   alCambiarRol(player) {
@@ -1001,13 +1047,18 @@ export class GestorBotsZP {
     return (dx * fx + dy * fy + dz * fz) / d >= COS_MITAD_LINTERNA;
   } // Cerramos método iluminaA
 
+  // Abrimos método: true si es una ronda con Nemesis (Nemesis o Armageddon): apagón total y sin asedios a los bunkers
+  rondaDeNemesis() {
+    return this.sala.roundMode === "nemesis" || this.sala.roundMode === "armageddon";
+  } // Cerramos método rondaDeNemesis
+
   // Abrimos método: hasta qué distancia puede ver este bot al candidato "c" según la luz (C5)
   alcanceVision(cerebro, c, ahora, presupuestoRayos = null) {
     const p = cerebro.player;
     // Zombies y Nemesis: visión nocturna, alcance completo
     if (esRolZombie(p.role)) return AJUSTES_BOTS.alcanceMaximo;
-    const enNemesis = this.sala.roundState === "PLAYING" && this.sala.roundMode === "nemesis";
-    const alcanceBase = enNemesis ? cerebro.perfil.vistaOscuridad : AJUSTES_BOTS.alcancePenumbra;
+    const aOscuras = this.sala.roundState === "PLAYING" && this.rondaDeNemesis();
+    const alcanceBase = aOscuras ? cerebro.perfil.vistaOscuridad : AJUSTES_BOTS.alcancePenumbra;
     // Corte rápido: si ya entra en el alcance base (penumbra/oscuridad), no hace falta probar linternas
     if (c.d <= alcanceBase) return alcanceBase;
     // Un zombie (o el Nemesis) que está atacando o recibiendo balazos se delata al instante (O(1) antes del bucle de compañeros)
@@ -1788,7 +1839,7 @@ export class GestorBotsZP {
     // Experto: los mejores lugares. Si la ronda YA arrancó y se anunció el Nemesis (información pública), evita los
     // túneles agachados. En la cuenta regresiva el modo todavía no se sorteó, así que ahí no se aplica (no hay trampa)
     if (tipo === "mejor") {
-      const nemesisAnunciado = this.sala.roundState === "PLAYING" && this.sala.roundMode === "nemesis";
+      const nemesisAnunciado = this.sala.roundState === "PLAYING" && this.rondaDeNemesis();
       const filtro = disponibles.filter((i) => !(nemesisAnunciado && nav.esAgachado(nav.bunkers[i].ancla)));
       disponibles = (filtro.length ? filtro : disponibles).slice(0, 4);
     }
@@ -1962,7 +2013,7 @@ export class GestorBotsZP {
     }
 
     // --- El experto no se encierra en un túnel contra el Nemesis: busca otro lugar
-    if (this.sala.roundMode === "nemesis" && perfil.clase === "experto" && !cerebro.reeligioNemesis && cerebro.bunker >= 0 && jugando) {
+    if (this.rondaDeNemesis() && perfil.clase === "experto" && !cerebro.reeligioNemesis && cerebro.bunker >= 0 && jugando) {
       cerebro.reeligioNemesis = true;
       if (nav.esAgachado(nav.bunkers[cerebro.bunker].ancla)) { cerebro.bunker = -1; this.evento("experto_sale_del_tunel_por_nemesis"); }
     }
@@ -2809,7 +2860,7 @@ export class GestorBotsZP {
     else if (!this.afueraDesde) this.afueraDesde = ahora;
     const tolerado = this.escuadrones.size > 0 && afuera === 1 && ahora - this.afueraDesde < 4;
     // Sin asedio en ronda Nemesis, si queda gente afuera (fuera de la tolerancia), si no hay humanos o no queda ningún bunker defendido
-    if (this.sala.roundMode === "nemesis" || (afuera > 0 && !tolerado) || vivos === 0 || defensores.size === 0) {
+    if (this.rondaDeNemesis() || (afuera > 0 && !tolerado) || vivos === 0 || defensores.size === 0) {
       for (const c of this.bots.values()) c.escuadron = null;
       this.escuadrones.clear();
       return;

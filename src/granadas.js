@@ -699,7 +699,7 @@ export class GestorGranadas {
           respawnIn: 0
         });
         if (atacante && sockAtacante) {
-          sala.otorgarRecompensa(sockAtacante, atacante, CONFIG_SALA.apKillBonus, "HUMANO ELIMINADO (BAZOOKA)");
+          sala.otorgarRecompensa(sockAtacante, atacante, sala.premioPorBaja(victima), `${victima.role === ROLES.SURVIVOR ? "SURVIVOR" : "HUMANO"} ELIMINADO (BAZOOKA)`);
         }
         console.log(`[BAZOOKA KILL] Nemesis #${cohete.duenoId} voló a #${victima.id} (${danio} dmg, dist ${(dist * esc).toFixed(1)}m)`);
       } else {

@@ -670,9 +670,11 @@ export class ZombieRoom extends DurableObject {
       this.verificarFinDeRonda();
       // Abrimos condicional: si la ronda sigue activa tras verificar bajas y respawns, evaluamos el reloj
       if (this.roundState === "PLAYING") {
-        // Abrimos condicional: si se agotó el tiempo ganan los Humanos; si no, transmitimos el reloj
+        // Abrimos condicional: si se agotó el tiempo ganan los Humanos (salvo que el modo decida otra cosa); si no, transmitimos el reloj
         if (this.roundTimer <= 0) {
-          this.finalizarRonda("HUMANS", obtenerConfigModo(this.roundMode).winTimeText || "¡LOS HUMANOS SOBREVIVIERON AL TIEMPO!");
+          const cierre = obtenerModuloModo(this.roundMode).alAcabarseElTiempo?.(this);
+          if (cierre) this.finalizarRonda(cierre.ganador, cierre.motivo);
+          else this.finalizarRonda("HUMANS", obtenerConfigModo(this.roundMode).winTimeText || "¡LOS HUMANOS SOBREVIVIERON AL TIEMPO!");
         } else {
           // Abrimos el contenedor objeto paqueteJuego
           const paqueteJuego = {
@@ -1033,6 +1035,13 @@ export class ZombieRoom extends DurableObject {
     }); // Cerramos llamada a aplicarDanioAZombie
   } // Cerramos el método aplicarImpactoBala
 
+  // Abrimos el método que dice cuántos Ammo Packs da matar a alguien: el triple por un Nemesis y, en Armageddon, también por un Survivor
+  // (los dos bandos tienen que cobrar lo mismo)
+  premioPorBaja(victima) {
+    const valeTriple = victima.role === ROLES.NEMESIS || (victima.role === ROLES.SURVIVOR && this.roundMode === CONFIG_MODOS.armageddon.id);
+    return CONFIG_SALA.apKillBonus * (valeTriple ? 3 : 1);
+  } // Cerramos el método premioPorBaja
+
   // Abrimos el método común de daño a un Zombie/Nemesis (balas y fuego).
   // "socket"/"atacante" pueden ser null (por ejemplo, el que tiró la granada se fue): el daño se aplica igual pero
   // nadie suma combo ni Ammo Packs. Opciones: arma, cabeza, dx/dy/dz (dirección del impacto), fuego, atacanteId,
@@ -1110,9 +1119,8 @@ export class ZombieRoom extends DurableObject {
       // Abrimos condicional: premio para el atacante (si sigue en la sala)
       if (atacante && socket) {
         this.cerrarComboJugador(socket, atacante);
-        const premioBaja = victima.role === ROLES.NEMESIS ? CONFIG_SALA.apKillBonus * 3 : CONFIG_SALA.apKillBonus;
         const motivoBaja = victima.role === ROLES.NEMESIS ? "NEMESIS ELIMINADO" : (opciones.fuego ? "ZOMBIE CALCINADO" : "ZOMBIE ELIMINADO");
-        this.otorgarRecompensa(socket, atacante, premioBaja, motivoBaja);
+        this.otorgarRecompensa(socket, atacante, this.premioPorBaja(victima), motivoBaja);
       } // Cerramos condicional de premio
       console.log(`[KILL] #${atacanteId} eliminó a #${victima.id} (${victima.role})${opciones.fuego ? " con fuego" : ""}${puedeRevivir ? ` (respawn en ${demoraSeg}s)` : ""}`);
       this.verificarFinDeRonda();
@@ -1223,7 +1231,7 @@ export class ZombieRoom extends DurableObject {
             respawnIn: 0
           }; // Cerramos el contenedor objeto paqueteBajaGarra
           this.broadcast(paqueteBajaGarra);
-          this.otorgarRecompensa(socket, player, CONFIG_SALA.apKillBonus, "HUMANO ELIMINADO");
+          this.otorgarRecompensa(socket, player, this.premioPorBaja(victima), victima.role === ROLES.SURVIVOR ? "SURVIVOR ELIMINADO" : "HUMANO ELIMINADO");
           this.verificarFinDeRonda();
         } else {
           // Abrimos el contenedor objeto paqueteDanioGarra
@@ -1405,7 +1413,7 @@ export class ZombieRoom extends DurableObject {
           return;
         } // Cerramos condicional 'scoreboard_req'
 
-        // Abrimos condicional 'force_mode': permite forzar Nemesis, Survivor o Infección en la próxima ronda (pruebas, con throttle)
+        // Abrimos condicional 'force_mode': permite forzar Nemesis, Survivor, Armageddon o Infección en la próxima ronda (pruebas, con throttle)
         // Solo lo acepta con la clave secreta CLAVE_PRUEBAS del Worker: antes lo podía mandar cualquier jugador.
         // Si la clave no está configurada, no lo acepta de nadie.
         if (msg.type === "force_mode") {

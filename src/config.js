@@ -126,6 +126,22 @@ export const CONFIG_MODOS = {
     winTimeText: "¡EL SURVIVOR AGUANTÓ HASTA EL FINAL!"
   }, // Cerramos contenedor objeto survivor
 
+  // Abrimos contenedor objeto del modo Armageddon (media sala de Nemesis vs media sala de Survivors, con apagón total y sin respawn)
+  armageddon: {
+    id: "armageddon",
+    nombre: "ARMAGEDDON",
+    minPlayers: 8,
+    chance: 0.10, // 1 de cada 10 rondas cuando hay 8 o más jugadores (los bots cuentan)
+    lateJoinRole: ROLES.SPECTATOR,
+    respawnZombies: false,
+    respawnDelaySeconds: 0,
+    allowInfection: false,
+    replacementZombieRole: ROLES.NEMESIS,
+    bazookaInicialSeg: 5, // las bazookas arrancan descargadas: primero se corta la luz (2,6 s) y los bandos se separan
+    winZombiesText: "¡LOS NEMESIS ACABARON CON TODOS LOS SURVIVORS!",
+    winHumansText: "¡LOS SURVIVORS ELIMINARON A TODOS LOS NEMESIS!"
+  }, // Cerramos contenedor objeto armageddon
+
   // Abrimos contenedor objeto del modo Swarm (reservado para futuro)
   swarm: {
     id: "swarm",
