@@ -491,7 +491,29 @@ export const CLASES_HUMANOS = {
     speedMult: 1.0,
     gravityMult: 1.0,
     minLevel: 1
-  } // Cerramos el contenedor objeto soldado_tactico
+  }, // Cerramos el contenedor objeto soldado_tactico
+
+  // Abrimos la clase del soldado de contención (traje de protección, máscara antigás y tanque). Solo cambia el aspecto
+  soldado_contencion: {
+    id: "soldado_contencion",
+    nombre: "Soldado de Contención",
+    modelId: "humano_contencion",
+    hp: 100,
+    speedMult: 1.0,
+    gravityMult: 1.0,
+    minLevel: 1
+  }, // Cerramos el contenedor objeto soldado_contencion
+
+  // Abrimos la clase del soldado rastreador (capucha, antiparras y mochila). Solo cambia el aspecto
+  soldado_rastreador: {
+    id: "soldado_rastreador",
+    nombre: "Soldado Rastreador",
+    modelId: "humano_rastreador",
+    hp: 100,
+    speedMult: 1.0,
+    gravityMult: 1.0,
+    minLevel: 1
+  } // Cerramos el contenedor objeto soldado_rastreador
 }; // Cerramos el contenedor objeto CLASES_HUMANOS
 
 // Abrimos el contenedor objeto con los números que comparten las tres enfermeras

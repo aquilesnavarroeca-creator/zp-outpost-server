@@ -324,11 +324,11 @@ export class GestorBotsZP {
       player.bot = true;
       player.name = nombre;
       player.botPingBase = 24 + Math.floor(Math.random() * 45);
-      // La mitad de los bots usa el soldado táctico para que se vea en partida
-      if (Math.random() < 0.5 && CLASES_HUMANOS_SERVIDOR.soldado_tactico) {
-        player.humanClass = CLASES_HUMANOS_SERVIDOR.soldado_tactico.id;
-        player.humanModel = CLASES_HUMANOS_SERVIDOR.soldado_tactico.modelId;
-      }
+      // Cada bot usa un soldado al azar, así se ven todos en partida
+      const clasesHumanas = Object.values(CLASES_HUMANOS_SERVIDOR);
+      const claseHumana = clasesHumanas[Math.floor(Math.random() * clasesHumanas.length)];
+      player.humanClass = claseHumana.id;
+      player.humanModel = claseHumana.modelId;
       const clase = this.siguienteClase();
       const cerebro = {
         player, perfil: crearPerfil(clase),
