@@ -44,7 +44,10 @@ import {
   rolPuedeUsarArma,
   CONFIG_MUNICION,
   CONFIG_GRANADAS,
-  CONFIG_BAZOOKA_NEMESIS
+  CONFIG_BAZOOKA_NEMESIS,
+  metidoEnCampo,
+  protegidoPorCampo,
+  cruceConCampo
 } from "../public/compartido/reglas.js";
 
 // Reexportamos todo para que el resto del servidor siga importando desde ./config.js
@@ -66,7 +69,10 @@ export {
   rolPuedeUsarArma,
   CONFIG_MUNICION,
   CONFIG_GRANADAS,
-  CONFIG_BAZOOKA_NEMESIS
+  CONFIG_BAZOOKA_NEMESIS,
+  metidoEnCampo,
+  protegidoPorCampo,
+  cruceConCampo
 };
 
 // Alias con los nombres que ya usaba el servidor (apuntan a los mismos objetos compartidos)
@@ -108,6 +114,7 @@ export const CONFIG_MODOS = {
     respawnDelaySeconds: 0,
     allowInfection: false,
     replacementZombieRole: ROLES.NEMESIS,
+    nemesisCruzaCampo: true, // en su ronda el Nemesis atraviesa los campos de fuerza como si no estuvieran
     winZombiesText: "¡EL NEMESIS ELIMINÓ A TODOS LOS HUMANOS!",
     winHumansText: "¡LOS HUMANOS DERROTARON AL NEMESIS!"
   }, // Cerramos contenedor objeto nemesis
@@ -138,6 +145,7 @@ export const CONFIG_MODOS = {
     allowInfection: false,
     replacementZombieRole: ROLES.NEMESIS,
     bazookaInicialSeg: 5, // las bazookas arrancan descargadas: primero se corta la luz (2,6 s) y los bandos se separan
+    parteConCampo: 0.15, // cuántos de los Survivors reciben la granada Campo de Fuerza (15 de cada 100, al azar; al menos uno)
     winZombiesText: "¡LOS NEMESIS ACABARON CON TODOS LOS SURVIVORS!",
     winHumansText: "¡LOS SURVIVORS ELIMINARON A TODOS LOS NEMESIS!"
   }, // Cerramos contenedor objeto armageddon

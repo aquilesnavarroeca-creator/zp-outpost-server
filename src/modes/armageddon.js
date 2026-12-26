@@ -34,7 +34,9 @@ export const modoArmageddon = {
     room.bots.ubicarEnfrentados(nemesis, survivors);
     for (const p of nemesis) room.aplicarRolJugador(p, ROLES.NEMESIS, { humanCount: survivors.length });
     for (const p of survivors) room.aplicarRolJugador(p, ROLES.SURVIVOR, { zombieCount: nemesis.length });
-    const { bazookaInicialSeg } = CONFIG_MODOS.armageddon;
+    const { bazookaInicialSeg, parteConCampo } = CONFIG_MODOS.armageddon;
+    // La lista ya está mezclada: los primeros reciben la granada Campo de Fuerza
+    for (const p of survivors.slice(0, Math.max(1, Math.round(survivors.length * parteConCampo)))) room.granadas.dar(p, "campo");
     for (const p of nemesis) p.bazookaListoEn = Date.now() / 1000 + bazookaInicialSeg;
 
     // Abrimos el contenedor objeto paqueteArmageddon: un solo aviso con los dos bandos

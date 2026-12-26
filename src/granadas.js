@@ -2,7 +2,7 @@
 // El servidor es la autoridad: el cliente solo avisa "la tiré desde acá hacia allá" y el resto se calcula acá.
 // Todo trabaja en UNIDADES DE GOLDSRC (Z arriba, 1 u = 2,5 cm); para hablar con los clientes se pasa al mundo del juego.
 
-import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, CONFIG_GRANADAS, CONFIG_BAZOOKA_NEMESIS, CONFIG_SALA, CATALOGO_ARMAS_SERVIDOR } from "./config.js";
+import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, CONFIG_GRANADAS, CONFIG_BAZOOKA_NEMESIS, CONFIG_SALA, CATALOGO_ARMAS_SERVIDOR, obtenerConfigModo, metidoEnCampo, protegidoPorCampo, cruceConCampo } from "./config.js";
 
 // Abrimos el contenedor objeto con los valores fijos de la simulación
 const FISICA_GRANADA = {
@@ -17,6 +17,17 @@ const FISICA_GRANADA = {
   toqueRadio: 26,         // distancia horizontal (u) a la que una granada "toca" a un zombie
   toqueDesdeSeg: 0.1      // las que explotan al tocar no lo hacen antes de esto (para no explotar en la mano)
 }; // Cerramos el contenedor objeto FISICA_GRANADA
+
+// Abrimos el contenedor objeto con los valores fijos del Campo de Fuerza (tamaño y duración están en reglas.js, en la granada "campo")
+const AJUSTE_CAMPO = {
+  toleranciaRed: 0.35,    // lo que se le perdona a un zombie real que en su pantalla frenó apenas adentro del borde (metros)
+  ondaCohete: 2.0,        // un cohete que explota a menos de esto de la cúpula también la rompe (metros)
+  distanciaEntreCampos: 2 // en radios: más cerca que esto es "la misma zona" y no se levanta un segundo campo
+}; // Cerramos el contenedor objeto AJUSTE_CAMPO
+
+// Abrimos función: alto del cuerpo y altura de los pies de un jugador en metros (su posición es la de los ojos)
+const altoDe = (p) => (p.crouch ? 0.9 : 1.8);
+const piesDe = (p) => p.y - (p.crouch ? 0.75 : 1.325);
 
 // Precalculamos los IDs de granadas del catálogo y constantes físicas de vuelo una sola vez
 const TIPOS_GRANADA = Object.values(CATALOGO_ARMAS_SERVIDOR).filter((a) => a.tipo === "granada").map((a) => a.id);
@@ -49,6 +60,7 @@ export class GestorGranadas {
     this.cohetes = new Map(); // id de cohete Nemesis → cohete
     this.quemados = new Set();   // jugadores activos con quemadura (evita escanear los 32 jugadores cuando está vacío)
     this.congelados = new Set(); // jugadores activos congelados
+    this.camposFuerza = new Map(); // id de granada → campo de fuerza encendido
     this.siguienteId = 1;
     this.acumuladoQuemadura = 0;
   } // Cerramos el constructor
@@ -108,11 +120,25 @@ export class GestorGranadas {
     // Abrimos bucle sobre los tipos de granada del catálogo
     for (const id of tiposDeGranada()) {
       const cupo = cupoGranada(id);
-      jugador.granadasPorTipo[id] = Math.min(cupo.maximo, cupo.porRonda);
+      jugador.granadasPorTipo[id] = this.leTocaGranada(jugador, id) ? Math.min(cupo.maximo, cupo.porRonda) : 0;
     } // Cerramos bucle de tipos
     this.recontar(jugador);
     this.avisarCantidad(jugador);
   } // Cerramos método recargarAlSerHumano
+
+  // Abrimos método: ¿le corresponde esta granada? (nivel suficiente; en los modos que reparten pocos campos de fuerza, los da el modo)
+  leTocaGranada(jugador, id) {
+    if (id === "campo" && jugador.role === ROLES.SURVIVOR && obtenerConfigModo(this.sala.roundMode).parteConCampo !== undefined) return false;
+    return (jugador.level || 1) >= (CATALOGO_ARMAS_SERVIDOR[id].minLevel || 1);
+  } // Cerramos método leTocaGranada
+
+  // Abrimos método: le da una granada suelta (la que reparte un modo o la que se devuelve porque no se pudo usar)
+  dar(jugador, id) {
+    jugador.granadasPorTipo ||= {};
+    jugador.granadasPorTipo[id] = Math.min(cupoGranada(id).maximo, this.cantidad(jugador, id) + 1);
+    this.recontar(jugador);
+    this.avisarCantidad(jugador);
+  } // Cerramos método dar
 
   // Abrimos método: se queda sin granadas (al dejar de ser humano)
   vaciar(jugador) {
@@ -245,6 +271,11 @@ export class GestorGranadas {
           }
         } else {
           this.mover(granada, dt);
+          // El campo de fuerza se activa apenas toca el piso (sin esperar toda la mecha)
+          if (granada.tocoPiso && !granada.apurada && granada.config.alTocarPisoSeg !== undefined) {
+            granada.apurada = true;
+            granada.explotaEn = Math.min(granada.explotaEn, ahora + granada.config.alTocarPisoSeg);
+          }
         } // Cerramos condicional de movimiento y toque
         const m = nav.aMundo(granada.pos);
         // Abrimos el contenedor objeto con la posición de esta granada (Math.round evita 3 strings toFixed por granada)
@@ -268,6 +299,7 @@ export class GestorGranadas {
     this.actualizarQuemaduras(dt, ahora);
     this.actualizarCongelados(ahora);
     this.actualizarCohetes(dt, ahora);
+    this.actualizarCampos(ahora);
   } // Cerramos método actualizar
 
   // Abrimos método: ¿la granada (en el mapa) está rozando a algún zombie vivo?
@@ -338,6 +370,7 @@ export class GestorGranadas {
       } // Cerramos condicional de reflejo
       // Abrimos condicional: si rebotó en el piso, el roce le saca velocidad horizontal
       if (n[2] > 0.7) {
+        granada.tocoPiso = true;
         vel[0] *= FISICA_GRANADA.friccionPiso;
         vel[1] *= FISICA_GRANADA.friccionPiso;
         if (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2] < VEL_QUIETA_SQ) granada.quieta = true;
@@ -363,6 +396,8 @@ export class GestorGranadas {
     const sala = this.sala;
     const nav = this.navegacion();
     const g = granada.config;
+    // El campo de fuerza no explota: se enciende
+    if (g.efecto === "campo") { this.encenderCampo(granada); return; }
     // Subimos el centro de explosión hasta 8 u sin atravesar techos bajos (si no, seVen falla para todos)
     const arribaExp = nav.trazarPunto(granada.pos, [granada.pos[0], granada.pos[1], granada.pos[2] + 8]);
     const centro = arribaExp.fraccion < 1
@@ -512,6 +547,113 @@ export class GestorGranadas {
     } // Cerramos bucle de quemaduras
   } // Cerramos método actualizarQuemaduras
 
+  // === Campo de Fuerza: una cúpula que los zombies no cruzan ===
+
+  // Abrimos método: la granada llegó al piso → levanta la cúpula ahí (si ya hay una en esa zona, la granada vuelve a su dueño)
+  encenderCampo(granada) {
+    const sala = this.sala;
+    const nav = this.navegacion();
+    const g = granada.config;
+    const dueno = granada.dueno;
+    // Apoyamos la cúpula en el piso que tenga debajo
+    const piso = nav.trazarPunto(granada.pos, [granada.pos[0], granada.pos[1], granada.pos[2] - 240]);
+    const m = nav.aMundo(piso.fraccion < 1 && !piso.todoSolido ? piso.fin : granada.pos);
+    const radio = g.radio * nav.escala;
+    let ocupado = false;
+    // Abrimos bucle: ¿ya hay un campo encendido en esa zona?
+    for (const otro of this.camposFuerza.values()) {
+      if (Math.hypot(otro.x - m.x, otro.y - m.y, otro.z - m.z) < radio * AJUSTE_CAMPO.distanciaEntreCampos) ocupado = true;
+    } // Cerramos bucle de campos encendidos
+    // Abrimos condicional: ya no se juega o la zona está ocupada → la granada se apaga sin levantar nada
+    if (ocupado || sala.roundState !== "PLAYING") {
+      sala.broadcast({ type: "grenade_fizzle", id: granada.id });
+      if (ocupado && dueno && dueno.alive && esRolHumano(dueno.role) && sala.playersById.has(dueno.id)) this.dar(dueno, granada.arma);
+      return;
+    } // Cerramos condicional de campo que no se levanta
+    const ahora = Date.now() / 1000;
+    const redondo = (n) => Math.round(n * 1000) / 1000;
+    // Abrimos el contenedor objeto campo (en metros, que es como lo usan el movimiento de las personas y las garras)
+    const campo = {
+      id: granada.id,
+      x: redondo(m.x), y: redondo(m.y), z: redondo(m.z),
+      radio: redondo(radio),
+      hasta: ahora + g.duracionSeg,
+      avisoSeg: g.avisoSeg,
+      nemesisPasa: Boolean(obtenerConfigModo(sala.roundMode).nemesisCruzaCampo),
+      duenoId: granada.duenoId
+    }; // Cerramos el contenedor objeto campo
+    this.camposFuerza.set(campo.id, campo);
+    sala.broadcast({ type: "field_on", ...this.datosCampo(campo, ahora) }); // todos dibujan la cúpula y frenan a su zombie
+    console.log(`[CAMPO] #${granada.duenoId} levantó un campo de fuerza (${g.duracionSeg}s)`);
+  } // Cerramos método encenderCampo
+
+  // Abrimos método: lo que el cliente necesita saber de un campo encendido
+  datosCampo(campo, ahora = Date.now() / 1000) {
+    return {
+      id: campo.id, ownerId: campo.duenoId, x: campo.x, y: campo.y, z: campo.z, radius: campo.radio,
+      seconds: Math.round((campo.hasta - ahora) * 100) / 100, warn: campo.avisoSeg, nemesisPasses: campo.nemesisPasa
+    };
+  } // Cerramos método datosCampo
+
+  // Abrimos método: los campos encendidos, para el que entra a mitad de la ronda
+  listaCampos() {
+    const lista = [];
+    for (const campo of this.camposFuerza.values()) lista.push(this.datosCampo(campo));
+    return lista;
+  } // Cerramos método listaCampos
+
+  // Abrimos método: apaga un campo ("fin" = se le acabó el tiempo, "roto" = lo rompió un cohete)
+  apagarCampo(campo, motivo) {
+    if (!this.camposFuerza.delete(campo.id)) return;
+    this.sala.broadcast({ type: "field_off", id: campo.id, reason: motivo });
+    if (motivo === "roto") console.log(`[CAMPO] Un cohete rompió el campo de fuerza de #${campo.duenoId}`);
+  } // Cerramos método apagarCampo
+
+  // Abrimos método: apaga los campos que cumplieron su tiempo
+  actualizarCampos(ahora) {
+    if (this.camposFuerza.size === 0) return;
+    for (const campo of this.camposFuerza.values()) if (ahora >= campo.hasta) this.apagarCampo(campo, "fin");
+  } // Cerramos método actualizarCampos
+
+  // Abrimos método: ¿este campo frena a este jugador? (a los humanos nunca; al Nemesis no, si es su ronda)
+  campoFrena(campo, jugador) {
+    return esRolZombie(jugador.role) && !(campo.nemesisPasa && jugador.role === ROLES.NEMESIS);
+  } // Cerramos método campoFrena
+
+  // Abrimos método: campo que está protegiendo a un humano de este zombie (null si ninguno). Sin zombie, cualquiera que lo cubra
+  campoQueProtege(humano, zombie = null) {
+    if (this.camposFuerza.size === 0) return null;
+    for (const campo of this.camposFuerza.values()) {
+      if (zombie && !this.campoFrena(campo, zombie)) continue;
+      if (protegidoPorCampo(campo, humano.x, piesDe(humano), humano.z, altoDe(humano))) return campo;
+    }
+    return null;
+  } // Cerramos método campoQueProtege
+
+  // Abrimos método: ¿un campo se interpone entre la garra de este zombie y su víctima?
+  campoTapaGarra(zombie, victima) {
+    if (this.camposFuerza.size === 0) return false;
+    if (this.campoQueProtege(victima, zombie)) return true;
+    for (const campo of this.camposFuerza.values()) {
+      if (!this.campoFrena(campo, zombie)) continue;
+      if (cruceConCampo(campo, zombie.x, zombie.y - 0.45, zombie.z, victima.x, victima.y - 0.45, victima.z) >= 0) return true;
+    }
+    return false;
+  } // Cerramos método campoTapaGarra
+
+  // Abrimos método: ¿se acepta que este zombie real pase a (x, y, z)? No puede entrar a un campo. Si ya estaba adentro cuando se encendió
+  // puede caminar para salir (mientras tanto sus garras no sirven)
+  campoDejaMover(jugador, x, y, z, agachado) {
+    if (this.camposFuerza.size === 0 || !esRolZombie(jugador.role)) return true;
+    const alto = agachado ? 0.9 : 1.8, pies = y - (agachado ? 0.75 : 1.325);
+    for (const campo of this.camposFuerza.values()) {
+      if (!this.campoFrena(campo, jugador)) continue;
+      if (metidoEnCampo(campo, x, pies, z, alto) <= AJUSTE_CAMPO.toleranciaRed) continue;
+      if (metidoEnCampo(campo, jugador.x, piesDe(jugador), jugador.z, altoDe(jugador)) <= AJUSTE_CAMPO.toleranciaRed) return false;
+    }
+    return true;
+  } // Cerramos método campoDejaMover
+
   // === Cohete de la Bazooka del Nemesis (autoridad en el servidor, recarga de 30 s) ===
 
   // Abrimos método: el Nemesis dispara un cohete desde su bazooka (jugador real o bot)
@@ -613,6 +755,13 @@ export class GestorGranadas {
         _hastaGranada[1] = cohete.pos[1] + cohete.vel[1] * paso;
         _hastaGranada[2] = cohete.pos[2] + cohete.vel[2] * paso;
         const tr = nav.trazarPunto(cohete.pos, _hastaGranada);
+        // Un campo de fuerza en el camino lo para en seco (y el campo se rompe): ver explotarCohete
+        const enCampo = this.campoEnCamino(cohete.pos, tr.fin || _hastaGranada);
+        if (enCampo) {
+          for (let k = 0; k < 3; k++) cohete.pos[k] = enCampo[k];
+          choco = true;
+          break;
+        }
         if (tr.fraccion < 1 || tr.todoSolido) {
           cohete.pos[0] = tr.fin[0] + (tr.normal ? tr.normal[0] * 3 : 0);
           cohete.pos[1] = tr.fin[1] + (tr.normal ? tr.normal[1] * 3 : 0);
@@ -645,6 +794,35 @@ export class GestorGranadas {
     }
   } // Cerramos método actualizarCohetes
 
+  // Abrimos método: punto (en el mapa) donde un cohete que va de "a" a "b" se estrella contra un campo de fuerza desde afuera; null si ninguno
+  campoEnCamino(a, b) {
+    if (this.camposFuerza.size === 0) return null;
+    const nav = this.navegacion();
+    const ma = nav.aMundo(a), mb = nav.aMundo(b);
+    for (const campo of this.camposFuerza.values()) {
+      const t = cruceConCampo(campo, ma.x, ma.y, ma.z, mb.x, mb.y, mb.z);
+      if (t > 0) return [0, 1, 2].map((k) => a[k] + (b[k] - a[k]) * t);
+    }
+    return null;
+  } // Cerramos método campoEnCamino
+
+  // Abrimos método: un cohete explotó en (x, y, z). Rompe los campos que alcanza y devuelve los humanos que estaban adentro de un campo:
+  // la cúpula se come esa explosión por ellos (el siguiente cohete ya los encuentra sin nada)
+  cubiertosDelCohete(m) {
+    const cubiertos = new Set();
+    for (const campo of this.camposFuerza.values()) {
+      const distancia = Math.hypot(m.x - campo.x, m.y - campo.y, m.z - campo.z) - campo.radio;
+      // Explotó afuera: los de adentro no reciben nada
+      if (distancia > -0.1) {
+        for (const p of this.sala.players.values()) {
+          if (p.alive && esRolHumano(p.role) && protegidoPorCampo(campo, p.x, piesDe(p), p.z, altoDe(p))) cubiertos.add(p);
+        }
+      }
+      if (distancia < AJUSTE_CAMPO.ondaCohete) this.apagarCampo(campo, "roto");
+    }
+    return cubiertos;
+  } // Cerramos método cubiertosDelCohete
+
   // Abrimos método: explosión del cohete del Nemesis → daño letal en área a Humanos con línea libre
   explotarCohete(cohete) {
     this.cohetes.delete(cohete.id);
@@ -666,13 +844,14 @@ export class GestorGranadas {
     });
 
     if (sala.roundState !== "PLAYING") return;
+    const cubiertos = this.camposFuerza.size ? this.cubiertosDelCohete(m) : null;
 
     const sockAtacante = cohete.dueno ? this.socketDe(cohete.dueno) : null;
     const atacante = (cohete.dueno && sockAtacante) ? cohete.dueno : null;
     let huboMuerte = false;
 
     for (const victima of sala.players.values()) {
-      if (!victima.alive || !esRolHumano(victima.role)) continue;
+      if (!victima.alive || !esRolHumano(victima.role) || (cubiertos && cubiertos.has(victima))) continue;
       const ojosV = nav.desdeMundo(victima.x, victima.y, victima.z);
       const pechoV = [ojosV[0], ojosV[1], ojosV[2] - (victima.crouch ? 12 : 20)];
       const dist = Math.hypot(pechoV[0] - cohete.pos[0], pechoV[1] - cohete.pos[1], pechoV[2] - cohete.pos[2]);
@@ -743,6 +922,7 @@ export class GestorGranadas {
     this.quemados.clear();
     this.congelados.clear();
     this.acumuladoQuemadura = 0;
+    for (const campo of this.camposFuerza.values()) this.apagarCampo(campo, "ronda");
     // Abrimos bucle: nadie queda prendido fuego, congelado ni con bazooka en enfriamiento
     for (const p of this.sala.players.values()) {
       p.quemadura = null;

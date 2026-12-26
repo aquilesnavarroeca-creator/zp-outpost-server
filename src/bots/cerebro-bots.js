@@ -3,7 +3,7 @@
 // Se mueven con la misma física de CS 1.6 que el cliente y siguen la red de caminos del mapa.
 // Para que parezcan personas: cada bot tiene su "perfil" (reflejos, puntería, torpeza...), solo sabe lo que ve
 // u oye (nada de ver a través de las paredes), cambia de arma y a veces se equivoca en los saltos.
-import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, obtenerArmaDeRol, CONFIG_MUNICION, CLASES_ZOMBIES_SERVIDOR, CLASES_HUMANOS_SERVIDOR } from "../config.js";
+import { ROLES, esRolZombie, esRolHumano, obtenerArmaServidor, obtenerArmaDeRol, CONFIG_MUNICION, CLASES_ZOMBIES_SERVIDOR, CLASES_HUMANOS_SERVIDOR, obtenerConfigModo, metidoEnCampo } from "../config.js";
 import { simularMovimientoCS, tocaEscaleraBsp } from "./colision-bsp.js";
 import { crearNavegacionBots } from "./navegacion.js";
 import { DATOS_MAPA_ZM_OUTPOST } from "./mapa-zm_outpost.js";
@@ -64,6 +64,18 @@ export const AJUSTES_BOTS = {
   hieloDistancia: 320,     // a partir de esta distancia empieza a mirar si el zombie se le viene encima
   hieloEncima: 130,        // más cerca que esto, la tira sí o sí (si se acuerda)
   hieloLlegadaSeg: 1.1,    // o si el zombie llega a su alcance de garra en menos de esto
+  // --- Granada Campo de Fuerza: solo para salvarse. La tira a sus pies cuando está por ser agarrado y no le alcanza con el hielo
+  probCampo: { novato: 0.55, experimentado: 0.85, experto: 0.97 },   // si se acuerda de usarla a tiempo
+  seguroCampoSeg: { novato: [0.35, 0.55], experimentado: [0.2, 0.35], experto: [0.12, 0.25] }, // apurado
+  campoDistancia: 480,     // a partir de esta distancia mira si el zombie se le viene encima (entre sacarla y que caiga pasa casi 1 s)
+  campoEncima: 150,        // más cerca que esto ya no lo duda
+  campoLlegadaSeg: 1.5,    // o si el zombie llega a su alcance de garra en menos de esto
+  campoRodeado: 420,       // con dos o más zombies a menos de esto el hielo no alcanza: va el campo
+  campoInclinacion: 62,    // grados hacia abajo con que la tira (cae a medio metro)
+  campoRefugio: 450,       // un humano en apuros corre a un campo ajeno si está a menos de esto
+  campoSalirSeg: 0.8,      // antes de que se apague vuelve a moverse
+  campoEmpuje: 420,        // velocidad (u/s) con que la cúpula saca a los zombies que quedaron adentro al encenderse
+  campoGolpesSeg: { novato: [3, 7], experimentado: [1.2, 3], experto: [0.6, 1.8] }, // cuánto le pega un zombie a la cúpula antes de buscar otra cosa
   // --- Clases de zombie que eligen al subir de nivel (probabilidad según la clase del bot)
   probAlma: { novato: 0.35, experimentado: 0.5, experto: 0.65 },      // a nivel 2 algunos eligen a Nerea (rápida)
   probEnfermera: { novato: 0.35, experimentado: 0.5, experto: 0.65 }, // a nivel 3 algunos eligen una de las tres enfermeras
@@ -185,6 +197,7 @@ const GIROS_SEPARAR_CS = [0, 0.8, -0.8, 1.6, -1.6].map((g) => [Math.cos(g), Math
 const DESVIOS_ESQUIVO = [14, -14, 24, -24];
 const _entCSBot = { adelante: 0, lado: 0, dirX: 0, dirY: 0, saltar: false, agachar: false, caminar: false, multVelocidad: 1, multGravedad: 1, mirandoArriba: false, escaleraModo: 0 };
 const _antesMovBot = [0, 0, 0];
+const _antesCampoBot = [0, 0, 0];
 const _qDestrabeBot = [0, 0, 0];
 const _pasoSepBot = [0, 0, 0];
 const _pisoSepBot = [0, 0, 0];
@@ -571,6 +584,9 @@ export class GestorBotsZP {
     cerebro.bazookaApuntandoHasta = 0;
     cerebro.bazookaGuardarEn = 0;
     cerebro._rectaCache = null;
+    cerebro.salidaCampo = null;
+    cerebro.asedioCampo = null;
+    cerebro.campoDestino = null;
     cerebro.mira = null;
     cerebro.mirarObjetivoId = null;
     if (esRolHumano(player.role) && player.weapon) {
@@ -599,6 +615,9 @@ export class GestorBotsZP {
     cerebro.bazookaApuntandoHasta = 0;
     cerebro.bazookaGuardarEn = 0;
     cerebro._rectaCache = null;
+    cerebro.salidaCampo = null;
+    cerebro.asedioCampo = null;
+    cerebro.campoDestino = null;
     cerebro.mira = null;
     cerebro.mirarObjetivoId = null;
     cerebro.sinDirectoHasta = 0;
@@ -733,6 +752,217 @@ export class GestorBotsZP {
     const h = Math.hypot(cerebro.est.vel[0], cerebro.est.vel[1]);
     if (h > tope) { cerebro.est.vel[0] *= tope / h; cerebro.est.vel[1] *= tope / h; }
   } // Cerramos método empujar
+
+  // === Campo de Fuerza (las reglas están en granadas.js; acá, cómo lo viven los bots) ===
+
+  // Abrimos método: cuánto se metió un casco (en el mapa) en un campo; 0 o menos = afuera. Devuelve unidades del mapa
+  metidoEnCampoDe(campo, o, agachado) {
+    const e = this.navegacion().escala;
+    return metidoEnCampo(campo, o[0] * e, (o[2] - (agachado ? 18 : 36)) * e, -o[1] * e, (agachado ? 36 : 72) * e) / e;
+  } // Cerramos método metidoEnCampoDe
+
+  // Abrimos método: antes de moverse, la cúpula empuja hacia afuera al zombie que quedó adentro cuando se encendió
+  sacarDeCampos(cerebro, ahora) {
+    const g = this.sala.granadas;
+    if (g.camposFuerza.size === 0 || !esRolZombie(cerebro.player.role)) { cerebro.salidaCampo = null; return; }
+    const est = cerebro.est;
+    // Abrimos bucle sobre los campos encendidos
+    for (const campo of g.camposFuerza.values()) {
+      if (!g.campoFrena(campo, cerebro.player)) continue;
+      const metido = this.metidoEnCampoDe(campo, est.origen, est.agachadoReal);
+      if (metido <= 0) continue;
+      const e = this.navegacion().escala;
+      // Hacia afuera desde el centro; si una pared no lo deja, va probando para los costados
+      let s = cerebro.salidaCampo;
+      if (!s || s.id !== campo.id) s = cerebro.salidaCampo = { id: campo.id, giro: 0, metido: Infinity, desde: ahora, encendio: ahora, caminando: false };
+      if (s.caminando && ahora - s.desde < 3 && (cerebro.camino.length || cerebro.tramoFisico) && !g.estaCongelado(cerebro.player, ahora)) return; // está saliendo por su cuenta
+      if (ahora - s.desde > 0.25) {
+        if (s.metido - metido < 4) s.giro = s.giro > 0 ? -s.giro : -s.giro + 0.7;
+        s.metido = metido; s.desde = ahora;
+        // Encerrado contra una pared (un cuarto sin otra puerta): busca por la red de caminos el punto de afuera más fácil de alcanzar y sale caminando
+        // (congelado o ausente no camina: a ese lo sigue empujando la cúpula)
+        if (ahora - s.encendio > 0.8 && !cerebro.tramoFisico && !g.estaCongelado(cerebro.player, ahora) && ahora >= (cerebro.afkHasta || 0)) {
+          const camino = this.caminoFueraDelCampo(cerebro, campo);
+          if (camino) {
+            s.caminando = true;
+            this.olvidarRutas(cerebro);
+            cerebro.camino = camino; cerebro.nodoPrevio = this.nodoActual(cerebro); cerebro.saltoListoEn = 0;
+            cerebro.directo = null; cerebro.empujado = false; cerebro.empujadoHasta = 0;
+            est.vel[0] = est.vel[1] = 0;
+            return;
+          }
+        }
+      }
+      s.caminando = false;
+      let dx = est.origen[0] - campo.x / e, dy = est.origen[1] + campo.z / e;
+      if (Math.hypot(dx, dy) < 2) { dx = Math.sin(cerebro.player.id); dy = Math.cos(cerebro.player.id); }
+      const ang = Math.atan2(dy, dx) + Math.max(-2.8, Math.min(2.8, s.giro));
+      est.vel[0] = Math.cos(ang) * AJUSTES_BOTS.campoEmpuje;
+      est.vel[1] = Math.sin(ang) * AJUSTES_BOTS.campoEmpuje;
+      // Con física libre: si estaba en un salto de la red, lo suelta
+      if (cerebro.tramoFisico) {
+        if (this.reservas.get(cerebro.tramoFisico.nodo) === cerebro) this.reservas.delete(cerebro.tramoFisico.nodo);
+        cerebro.tramoFisico = null;
+      }
+      cerebro.camino = []; cerebro.directo = null; cerebro.repensarEn = 0;
+      if (!cerebro.empujado) cerebro.empujeDesde = ahora;
+      cerebro.empujado = true;
+      cerebro.empujadoHasta = ahora + 0.1;
+      return;
+    } // Cerramos bucle de campos
+    cerebro.salidaCampo = null; // está afuera de todos
+  } // Cerramos método sacarDeCampos
+
+  // Abrimos método: camino por la red desde adentro de un campo hasta el punto de afuera más cercano (null si no hay)
+  caminoFueraDelCampo(cerebro, campo) {
+    const nav = this.navegacion(), e = nav.escala;
+    const desde = this.nodoActual(cerebro);
+    const cx = campo.x / e, cy = -campo.z / e, r = campo.radio / e;
+    const yo = cerebro.est.origen;
+    // Un puñado de puntos repartidos alrededor de la cúpula, del más cercano al más lejano
+    const puntos = nav.nodosCerca(cx, cy, campo.y / e, r + 60, 90, false).filter((n) => {
+      const c = nav.centroNodo(n);
+      return this.metidoEnCampoDe(campo, c, nav.esAgachado(n)) < -6;
+    }).map((n) => { const q = nav.punto(n); return { n, d: Math.hypot(q[0] - yo[0], q[1] - yo[1]), ang: Math.floor(Math.atan2(q[1] - cy, q[0] - cx) / 0.8) }; })
+      .sort((a, b) => a.d - b.d);
+    const vistos = new Set();
+    let mejor = null;
+    // Abrimos bucle: uno por sector (como mucho 8 búsquedas cortas)
+    for (const p of puntos) {
+      if (vistos.has(p.ang)) continue;
+      vistos.add(p.ang);
+      const camino = nav.buscarCamino(desde, p.n);
+      if (camino && camino.length && camino[camino.length - 1] === p.n && (!mejor || camino.length < mejor.length)) mejor = camino;
+    } // Cerramos bucle de sectores
+    return mejor;
+  } // Cerramos método caminoFueraDelCampo
+
+  // Abrimos método: después de moverse, el que se metió en un campo queda apoyado en el borde (resbala por la cúpula como por una pared)
+  frenarEnCampos(cerebro, antes, agachadoAntes) {
+    const g = this.sala.granadas;
+    if (g.camposFuerza.size === 0 || !esRolZombie(cerebro.player.role)) return;
+    const est = cerebro.est, o = est.origen, e = this.navegacion().escala;
+    let toco = false;
+    // Abrimos bucle sobre los campos encendidos
+    for (const campo of g.camposFuerza.values()) {
+      if (!g.campoFrena(campo, cerebro.player)) continue;
+      const metido = this.metidoEnCampoDe(campo, o, est.agachadoReal);
+      if (metido <= 0 || this.metidoEnCampoDe(campo, antes, agachadoAntes) > 1) continue; // está afuera, o ya estaba adentro (lo saca sacarDeCampos)
+      const cx = campo.x / e, cy = -campo.z / e;
+      const d = Math.hypot(o[0] - cx, o[1] - cy) || 1;
+      const nx = (o[0] - cx) / d, ny = (o[1] - cy) / d;
+      const afuera = [o[0] + nx * (metido + 0.1), o[1] + ny * (metido + 0.1), o[2]];
+      const lugar = this.pasoLibre(est.agachadoReal ? 3 : 1, o, afuera) ? afuera : antes;
+      o[0] = lugar[0]; o[1] = lugar[1];
+      const contra = est.vel[0] * nx + est.vel[1] * ny;
+      if (contra < 0) { est.vel[0] -= contra * nx; est.vel[1] -= contra * ny; }
+      if (cerebro.tramoFisico) cerebro.tramoFisico.empujado = true; // si por esto erra el salto, el tramo no tiene la culpa
+      toco = true;
+    } // Cerramos bucle de campos
+    if (toco) this.escribirPosicion(cerebro);
+  } // Cerramos método frenarEnCampos
+
+  // Abrimos método: el campo encendido más cercano al que este humano llega antes de que se apague (null si ninguno)
+  campoCercano(cerebro, ahora) {
+    const g = this.sala.granadas;
+    if (g.camposFuerza.size === 0) return null;
+    const p = cerebro.player, e = this.navegacion().escala;
+    let mejor = null, mejorD = AJUSTES_BOTS.campoRefugio * e;
+    for (const campo of g.camposFuerza.values()) {
+      if (campo.nemesisPasa) continue;
+      const d = Math.hypot(campo.x - p.x, campo.z - p.z);
+      if (d < mejorD && Math.abs(campo.y - (p.y - 1.3)) < 1.2 && campo.hasta - ahora > d / 6 + 2) { mejor = campo; mejorD = d; }
+    }
+    return mejor;
+  } // Cerramos método campoCercano
+
+  // Abrimos método: ¿un compañero ya tiró (o está tirando) un campo al lado suyo? Entonces no gasta el propio
+  campoEnCaminoCerca(cerebro) {
+    const yo = cerebro.est.origen;
+    const cerca = 1.8 * obtenerArmaServidor("campo").granada.radio;
+    for (const gr of this.sala.granadas.enVuelo.values()) {
+      if (gr.arma === "campo" && Math.hypot(gr.pos[0] - yo[0], gr.pos[1] - yo[1]) < cerca && Math.abs(gr.pos[2] - yo[2]) < 90) return true;
+    }
+    for (const otro of this.bots.values()) {
+      if (otro === cerebro || !otro.tiroGranada || otro.tiroGranada.tipo !== "campo" || otro.tiroGranada.fase !== "seguro" || !otro.player.alive) continue;
+      const q = otro.est.origen;
+      if (Math.hypot(q[0] - yo[0], q[1] - yo[1]) < cerca && Math.abs(q[2] - yo[2]) < 60) return true;
+    }
+    return false;
+  } // Cerramos método campoEnCaminoCerca
+
+  // Abrimos método: humano bot y campos de fuerza. Si está adentro de uno se queda y dispara desde ahí; si lo persiguen y hay uno cerca, corre
+  // a meterse. Devuelve true si eso es lo que hace en este tick
+  usarCampo(cerebro, objetivo, ahora) {
+    const g = this.sala.granadas;
+    if (g.camposFuerza.size === 0) return false;
+    const nav = this.navegacion(), e = nav.escala, p = cerebro.player;
+    let campo = g.campoQueProtege(p);
+    if (campo && (campo.nemesisPasa || campo.hasta - ahora < AJUSTES_BOTS.campoSalirSeg)) return false;
+    if (!campo) {
+      if (!objetivo || objetivo.d > AJUSTES_BOTS.campoDistancia) return false;
+      campo = this.campoCercano(cerebro, ahora);
+      if (!campo) return false;
+      this.anotar(cerebro, "corrioAUnCampo");
+    }
+    const cx = campo.x / e, cy = -campo.z / e;
+    const lejos = Math.hypot(cerebro.est.origen[0] - cx, cerebro.est.origen[1] - cy);
+    cerebro.brincar = false;
+    // Abrimos condicional: ya está bien adentro → quieto; si está en el borde o afuera, va hacia el medio
+    if (lejos < 72) {
+      cerebro.quieto = true;
+      cerebro.camino = [];
+    } else if (cerebro.campoDestino !== campo.id || (cerebro.camino.length === 0 && !this.tieneRutaPendiente(cerebro))) {
+      cerebro.campoDestino = campo.id;
+      // Cada uno a su lugar cerca del medio (no todos al mismo punto)
+      const ang = p.id * 2.4;
+      this.irA(cerebro, nav.nodoCercano(cx + Math.cos(ang) * 40, cy + Math.sin(ang) * 40, campo.y / e));
+    } // Cerramos condicional de lugar
+    cerebro.repensarEn = ahora + 1;
+    return true;
+  } // Cerramos método usarCampo
+
+  // Abrimos método: zombie bot frente a un humano protegido. Le pega a la cúpula un rato y después busca a otro; si no hay otro, el que
+  // tiene experiencia espera a cubierto a que se apague. Devuelve true si eso ocupó el tick
+  asediarCampo(socketFalso, cerebro, presa, campo, ahora) {
+    const g = this.sala.granadas, p = cerebro.player, e = this.navegacion().escala;
+    const yo = cerebro.est.origen;
+    const borde = -this.metidoEnCampoDe(campo, yo, cerebro.est.agachadoReal);
+    const clase = cerebro.perfil.clase;
+    // Abrimos condicional: recién se encuentra con este campo → cuánto va a insistir
+    if (!cerebro.asedioCampo || cerebro.asedioCampo.id !== campo.id) {
+      cerebro.asedioCampo = { id: campo.id, hasta: 0, insiste: entre(AJUSTES_BOTS.campoGolpesSeg[clase] || [1, 3]) };
+    } // Cerramos condicional de campo nuevo
+    const a = cerebro.asedioCampo;
+    if (borde > 26) return false; // todavía no llegó a la cúpula: sigue acercándose como siempre
+    if (!a.hasta) a.hasta = ahora + a.insiste;
+    // Abrimos condicional: se cansó de pegarle → otra presa o a cubierto
+    if (ahora >= a.hasta) {
+      let otros = 0;
+      for (const j of this._vivos || []) if (esRolHumano(j.role) && !g.campoQueProtege(j, p)) otros++;
+      if (otros > 0) {
+        for (const j of this._vivos) if (esRolHumano(j.role) && g.campoQueProtege(j, p) === campo) cerebro.prohibidos.set(j.id, campo.hasta);
+        cerebro.objetivo = null; cerebro.rastroId = null; cerebro.camino = []; cerebro.repensarEn = 0;
+        this.anotar(cerebro, "dejoElCampo");
+        return false;
+      }
+      if (clase !== "novato" && campo.hasta - ahora > 1.5) {
+        const n = this.buscarCobertura(cerebro);
+        a.hasta = ahora + 2;
+        if (n >= 0) { this.irARefugio(cerebro, n, Math.max(0.5, campo.hasta - ahora - 1), "campo"); return this.manejarRefugio(cerebro, presa, ahora); }
+      }
+    } // Cerramos condicional de insistencia
+    // Se queda pegado a la cúpula tirando zarpazos (en cada pantalla la cúpula brilla donde le pegan)
+    cerebro.directo = null; cerebro.camino = []; cerebro.quieto = true; cerebro.brincar = false;
+    cerebro.posFrenado = null;
+    if (ahora >= cerebro.proximaGarra && !g.estaCongelado(p, ahora) && !p.bazookaActiva) {
+      cerebro.proximaGarra = ahora + (p.role === ROLES.NEMESIS ? AJUSTES_BOTS.pausaGarraNemesisSeg : AJUSTES_BOTS.pausaGarraSeg) * azar(1, 1.7);
+      this.sala.broadcast({ type: "zombie_swing", id: p.id, enAire: true }, socketFalso);
+      p.ultimoAtaqueEn = ahora;
+      this.anotar(cerebro, "golpesAlCampo");
+    }
+    return true;
+  } // Cerramos método asediarCampo
 
   // Helper para guardar snapshot de coordenadas en memoria sin conservar referencia viva (evita wallhack de 5s)
   guardarMemoria(cerebro, id, o, ahora, visto, jitter = 0) {
@@ -928,7 +1158,12 @@ export class GestorBotsZP {
             cerebro.giro = 5;
           }
         }
+        this.sacarDeCampos(cerebro, ahora);
+        const o = cerebro.est.origen;
+        _antesCampoBot[0] = o[0]; _antesCampoBot[1] = o[1]; _antesCampoBot[2] = o[2];
+        const agachadoAntes = cerebro.est.agachadoReal;
         this.mover(cerebro, dt, ahora);
+        this.frenarEnCampos(cerebro, _antesCampoBot, agachadoAntes);
         this.asegurarFueraDeParedes(cerebro);
       } catch (e) {
         console.error("[BOT ERROR]", (e && e.stack) || e);
@@ -1112,6 +1347,11 @@ export class GestorBotsZP {
       return mejor;
     }
     if (!esRolZombie(p.role)) return visibles[0];
+    // Los que están adentro de un campo de fuerza no se pueden agarrar: primero los demás
+    if (this.sala.granadas.camposFuerza.size) {
+      const libres = visibles.filter((v) => !this.sala.granadas.campoQueProtege(v.jugador, p));
+      if (libres.length) visibles = libres;
+    }
     // Zombies que ya no pueden llegar a alguien lo dejan de lado un rato si hay otro humano vivo en el mapa
     let lista = visibles.filter((v) => !((cerebro.prohibidos.get(v.jugador.id) || 0) > ahora));
     if (!lista.length) {
@@ -1376,6 +1616,16 @@ export class GestorBotsZP {
         else cerebro.trabas.delete(n);
       }
     }
+    // Los puntos que quedaron adentro de un campo de fuerza son muy caros para un zombie: lo rodea
+    const g = this.sala.granadas;
+    if (g.camposFuerza.size && esRolZombie(cerebro.player.role)) {
+      for (const campo of g.camposFuerza.values()) {
+        if (!g.campoFrena(campo, cerebro.player)) continue;
+        const e = this.navegacion().escala;
+        campo.nodos ||= this.navegacion().nodosCerca(campo.x / e, -campo.z / e, campo.y / e, (campo.radio + 0.4) / e, 90, false);
+        for (const n of campo.nodos) (prohibir ||= new Set()).add(n);
+      }
+    }
     return { semilla: cerebro.perfil.semilla, ruido: cerebro.perfil.ruidoCamino, evitar, prohibir, tramosProhibidos: this.tramosRotos, ahora, pesoHeuristica: 1.35 };
   } // Cerramos método opcionesRuta
 
@@ -1620,6 +1870,7 @@ export class GestorBotsZP {
         } // Cerramos condicional de reapuntado
         const salio = this.sala.granadas.lanzar(p, tiro.tipo || "fuego", { x: p.x, y: p.y, z: p.z }, nav.aMundo(tiro.dir));
         if (salio && tiro.tipo === "hielo") { this.anotar(cerebro, "hielosTirados"); console.log(`[BOT] ${p.name} tiró una granada de hielo a un zombie que lo iba a agarrar`); }
+        if (salio && tiro.tipo === "campo") { this.anotar(cerebro, "camposTirados"); console.log(`[BOT] ${p.name} tiró un campo de fuerza a sus pies: lo estaban por agarrar`); }
         this.anotar(cerebro, salio ? "granadasTiradas" : "granadasFallidas");
         tiro.fase = "tirada";
         tiro.volverEn = ahora + 0.35;
@@ -1636,6 +1887,32 @@ export class GestorBotsZP {
     const A = AJUSTES_BOTS;
     const clase = cerebro.perfil.clase;
     const yo = cerebro.est.origen;
+    // --- Campo de fuerza: emergencia. Nunca en la ronda del Nemesis (lo atraviesa) ni si ya hay un campo a mano
+    if (this.sala.granadas.cantidad(p, "campo") > 0 && ahora >= (cerebro.proximaRevisionCampo || 0) && ahora >= cerebro.cambioHasta
+      && !obtenerConfigModo(this.sala.roundMode).nemesisCruzaCampo) {
+      cerebro.proximaRevisionCampo = ahora + 0.15;
+      const amenaza = this.amenazaInminente(cerebro, ahora, A.campoDistancia, A.campoEncima, A.campoLlegadaSeg);
+      // Abrimos condicional: lo están por agarrar, está parado en el piso y no tiene un campo encendido donde meterse
+      if (amenaza && cerebro.est.enSuelo && !cerebro.tramoFisico && !this.sala.granadas.campoQueProtege(p)
+        && !this.campoCercano(cerebro, ahora) && !this.campoEnCaminoCerca(cerebro)) {
+        let rodeado = 0;
+        for (const [id, m] of cerebro.memoria) {
+          const z = m.visto && ahora - m.t < 0.8 ? this.sala.buscarJugadorPorId(id) : null;
+          if (z && z.alive && esRolZombie(z.role) && !this.sala.granadas.estaCongelado(z) && Math.hypot(m.o[0] - yo[0], m.o[1] - yo[1]) < A.campoRodeado) rodeado++;
+        }
+        // Con un solo zombie común y una de hielo encima, alcanza con congelarlo: el campo se guarda
+        const hace_falta = rodeado >= 2 || amenaza.jugador.role === ROLES.NEMESIS || !(this.sala.granadas.cantidad(p, "hielo") > 0);
+        // Abrimos condicional: hace falta (y se acordó a tiempo: el novato se olvida bastante)
+        if (hace_falta && Math.random() < (A.probCampo[clase] || 0.8)) {
+          const oz = this.origenDe(amenaza.jugador);
+          const rumbo = Math.atan2(oz[1] - yo[1], oz[0] - yo[0]), baja = A.campoInclinacion * Math.PI / 180;
+          const dir = [Math.cos(baja) * Math.cos(rumbo), Math.cos(baja) * Math.sin(rumbo), -Math.sin(baja)];
+          this.empezarTiroGranada(socketFalso, cerebro, ahora, "campo", dir, entre(A.seguroCampoSeg[clase] || [0.2, 0.35]), amenaza.jugador.id);
+          return true;
+        } else if (hace_falta) cerebro.proximaRevisionCampo = ahora + 1.2; // dudó: recién lo vuelve a pensar en un rato
+        // Cerramos condicional de uso
+      } // Cerramos condicional de amenaza
+    } // Cerramos condicional de campo de fuerza
     // --- Granada de hielo: emergencia, un zombie está por agarrarlo (no corta una recarga que ya está por terminar salvo zombie encima)
     if (this.sala.granadas.cantidad(p, "hielo") > 0 && ahora >= (cerebro.proximaRevisionHielo || 0) && ahora >= cerebro.cambioHasta) {
       cerebro.proximaRevisionHielo = ahora + 0.15;
@@ -1711,7 +1988,7 @@ export class GestorBotsZP {
   } // Cerramos método empezarTiroGranada
 
   // Abrimos método: ¿hay un zombie (que ve) a punto de agarrarlo? Devuelve { jugador, d } o null
-  amenazaInminente(cerebro, ahora) {
+  amenazaInminente(cerebro, ahora, distancia = AJUSTES_BOTS.hieloDistancia, encima = AJUSTES_BOTS.hieloEncima, llegadaSeg = AJUSTES_BOTS.hieloLlegadaSeg) {
     const A = AJUSTES_BOTS;
     const yo = cerebro.est.origen;
     let peor = null;
@@ -1724,13 +2001,13 @@ export class GestorBotsZP {
       if (this.sala.granadas.estaCongelado(zombie)) continue;
       const dx = yo[0] - m.o[0], dy = yo[1] - m.o[1];
       const d = Math.hypot(dx, dy);
-      if (d > A.hieloDistancia || Math.abs(m.o[2] - yo[2]) > 90) continue;
+      if (d > distancia || Math.abs(m.o[2] - yo[2]) > 90) continue;
       // Qué tan rápido se le acerca (velocidad del zombie hacia él)
       const v = this.velocidadDe(zombie, m.o, ahora);
       const acercando = (v[0] * dx + v[1] * dy) / (d || 1);
       const llegada = acercando > 40 ? Math.max(0, d - A.alcanceGarra) / acercando : Infinity;
       // Abrimos condicional: encima, o llegando enseguida
-      if (d < A.hieloEncima || llegada < A.hieloLlegadaSeg) {
+      if (d < encima || llegada < llegadaSeg) {
         if (!peor || d < peor.d) peor = { jugador: zombie, d };
       } // Cerramos condicional de amenaza
     } // Cerramos bucle de memoria
@@ -1965,6 +2242,12 @@ export class GestorBotsZP {
         cerebro.mirar = alerta.o;
         cerebro.giro = 6;
       }
+    }
+
+    // --- Campo de fuerza: mientras lo tira se queda en el lugar; adentro de uno (o corriendo hacia uno) no hace otra cosa que disparar
+    if (jugando) {
+      if (cerebro.tiroGranada && cerebro.tiroGranada.tipo === "campo") { cerebro.quieto = true; cerebro.camino = []; return; }
+      if (this.usarCampo(cerebro, objetivo, ahora)) { cerebro.panicoHasta = 0; return; }
     }
 
     // --- Pánico en curso: corre sin pensar (no cancelamos mientras la ruta asincrónica sigue en cola)
@@ -2452,6 +2735,8 @@ export class GestorBotsZP {
       ? { jugador: presaRaw.jugador, o: this.origenDe(presaRaw.jugador), d: presaRaw.d }
       : null;
 
+    // Quedó encerrado adentro de un campo de fuerza y está saliendo: nada más hasta que esté afuera
+    if (cerebro.salidaCampo && cerebro.salidaCampo.caminando && cerebro.camino.length) return;
     const esNemesis = cerebro.player.role === ROLES.NEMESIS;
     const tactico = !esNemesis && perfil.clase !== "novato"; // experimentados y expertos
     cerebro.empujandoAsedio = false;
@@ -2585,6 +2870,9 @@ export class GestorBotsZP {
           cerebro.bazookaApuntandoHasta = ahora + 1.15; // Aviso visual claro con la bazooka levantada antes de disparar
         }
       }
+      // La presa está adentro de un campo de fuerza: le pega a la cúpula, busca a otro o espera a cubierto
+      const campo = this.sala.granadas.camposFuerza.size ? this.sala.granadas.campoQueProtege(presa.jugador, p) : null;
+      if (campo && this.asediarCampo(socketFalso, cerebro, presa, campo, ahora)) return;
       const ojosGarra = [yo[0], yo[1], yo[2] + (cerebro.est.agachadoReal ? OJOS_AGACHADO : OJOS_PARADO)];
       const enDistGarra = horizontal < AJUSTES_BOTS.alcanceGarra && Math.abs(difAltura) < 56;
       const lineaGarra = enDistGarra && (
@@ -3239,6 +3527,8 @@ export class GestorBotsZP {
   // === Colisión entre jugadores (como en CS: nadie se atraviesa) ===
   // Abrimos método: devuelve el jugador con el que chocaría el bot si su casco estuviera en "pos"
   chocaConJugador(cerebro, pos, agachado) {
+    // El que la cúpula está sacando de un campo de fuerza no se traba con los humanos que quedaron adentro
+    if (cerebro.salidaCampo) return null;
     const mitad = agachado ? 18 : 36;
     const px = pos[0], py = pos[1], pz = pos[2];
     const miP = cerebro.player;

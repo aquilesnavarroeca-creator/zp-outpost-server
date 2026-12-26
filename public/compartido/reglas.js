@@ -431,7 +431,46 @@ export const CATALOGO_ARMAS = {
       nemesisLentitud: 0.5      // ...a la mitad de su velocidad
     }, // Cerramos contenedor objeto granada
     minLevel: 1
-  } // Cerramos el contenedor objeto hielo
+  }, // Cerramos el contenedor objeto hielo
+
+  // Abrimos el contenedor objeto de la Granada Campo de Fuerza (mismo slot: la tecla 4 pasa por las tres).
+  // No lastima a nadie: donde cae levanta una cúpula que los zombies no pueden cruzar. Los humanos entran, salen y disparan
+  // a través de ella. La rompe un cohete de la bazooka del Nemesis
+  campo: {
+    id: "campo",
+    nombre: "CAMPO DE FUERZA",
+    slot: "grenade",
+    tipo: "granada",
+    familiaAnim: "grenade",
+    damage: 0,
+    headshotDamage: 0,
+    magSize: 1,
+    resMax: 0,
+    fireRate: 1.0,
+    reloadTime: 0,
+    auto: false,
+    recoilMult: 0,
+    calibre: "PROTECCIÓN",
+    // Abrimos contenedor objeto modelos: primera persona, en la mano (tercera persona) y en el piso/vuelo (w)
+    modelos: {
+      v: "models/armas/v_campo.gltf",
+      p: "models/armas/p_campo.gltf",
+      w: "models/armas/p_campo.gltf"
+    }, // Cerramos contenedor objeto modelos
+    // Abrimos contenedor objeto granada con su comportamiento (unidades de GoldSrc: 1 u = 2,5 cm)
+    granada: {
+      efecto: "campo",          // al activarse levanta la cúpula (no quema ni congela)
+      mechaSeg: 1.5,            // si no toca el piso, se activa igual 1,5 s después de soltarla
+      alTocarPisoSeg: 0.15,     // apenas cae al piso se activa: hay que poder usarla con el zombie encima
+      velocidad: 750,
+      gravedad: 0.5,
+      rebote: 0.25,             // pesa más que las otras: casi no rebota, así la cúpula sale donde uno la tiró
+      radio: 120,               // tamaño de la cúpula (3 m para cada lado)
+      duracionSeg: 12,          // cuánto dura
+      avisoSeg: 3               // los últimos segundos titila para avisar que se apaga
+    }, // Cerramos contenedor objeto granada
+    minLevel: 3
+  } // Cerramos el contenedor objeto campo
 }; // Cerramos el contenedor objeto CATALOGO_ARMAS
 
 // Abrimos el contenedor objeto CONFIG_GRANADAS: cuántas granadas recibe cada humano al empezar la ronda
@@ -441,9 +480,53 @@ export const CONFIG_GRANADAS = {
   // Abrimos el contenedor objeto porTipo: cuántas de cada granada recibe un humano por ronda y cuántas puede tener
   porTipo: {
     fuego: { porRonda: 1, maximo: 1 },
-    hielo: { porRonda: 1, maximo: 1 }
+    hielo: { porRonda: 1, maximo: 1 },
+    campo: { porRonda: 1, maximo: 1 }
   } // Cerramos el contenedor objeto porTipo
 }; // Cerramos el contenedor objeto CONFIG_GRANADAS
+
+// === INICIO: Forma del Campo de Fuerza (la misma cuenta en el servidor y en el cliente) ===
+// Todo en metros del mundo del juego (Y arriba). "campo" = { x, y, z, radio } con y = altura del piso donde se apoya la cúpula
+
+const MARGEN_CUERPO_CAMPO = 0.4; // medio ancho de un jugador: el cuerpo entero queda afuera, no solo el centro
+
+// Abrimos la función que dice qué tan ancha es la cúpula para un cuerpo parado a esa altura (0 = no la toca: está en otro piso o pasa por arriba)
+export function anchoCampoEn(campo, yPies, alto) {
+  if (yPies + alto < campo.y + 0.05) return 0;      // está todo por debajo del piso del campo
+  const altura = Math.max(0, yPies - campo.y);      // por debajo del piso cuenta como pared recta (escalones, pozos)
+  const r = campo.radio + MARGEN_CUERPO_CAMPO;
+  return altura >= r ? 0 : Math.sqrt(r * r - altura * altura);
+} // Cerramos la función anchoCampoEn
+
+// Abrimos la función que dice cuánto se metió un cuerpo en la cúpula (metros; 0 o menos = está afuera)
+export function metidoEnCampo(campo, x, yPies, z, alto) {
+  const ancho = anchoCampoEn(campo, yPies, alto);
+  return ancho > 0 ? ancho - Math.hypot(x - campo.x, z - campo.z) : -Infinity;
+} // Cerramos la función metidoEnCampo
+
+// Abrimos la función que dice si un humano está protegido: con el centro del cuerpo adentro de la cúpula
+export function protegidoPorCampo(campo, x, yPies, z, alto) {
+  const ancho = anchoCampoEn(campo, yPies, alto);
+  return ancho > 0 && Math.hypot(x - campo.x, z - campo.z) < ancho - MARGEN_CUERPO_CAMPO + 0.1;
+} // Cerramos la función protegidoPorCampo
+
+// Abrimos la función que dice si el tramo de "a" a "b" pasa por adentro de la cúpula. Devuelve en qué parte del tramo entra (0 a 1) o -1.
+// Si "a" ya está adentro devuelve 0
+export function cruceConCampo(campo, ax, ay, az, bx, by, bz) {
+  const dx = bx - ax, dy = by - ay, dz = bz - az;
+  const ox = ax - campo.x, oy = ay - campo.y, oz = az - campo.z;
+  const c = ox * ox + oy * oy + oz * oz - campo.radio * campo.radio;
+  if (c <= 0) return oy > -0.05 ? 0 : -1;
+  const a = dx * dx + dy * dy + dz * dz;
+  if (a < 1e-9) return -1;
+  const b = ox * dx + oy * dy + oz * dz;
+  const disc = b * b - a * c;
+  if (disc <= 0 || b >= 0) return -1;
+  const t = (-b - Math.sqrt(disc)) / a;
+  // La mitad de abajo de la esfera no existe (está bajo el piso)
+  return t <= 1 && ay + dy * t > campo.y - 0.05 ? Math.max(0, t) : -1;
+} // Cerramos la función cruceConCampo
+// === FIN: Forma del Campo de Fuerza ===
 
 // Abrimos el contenedor objeto CONFIG_MUNICION (estilo zp_human_unlimited_ammo de Zombie Plague)
 //   "normal"   ... se gastan balas y reserva (comportamiento clásico)

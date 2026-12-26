@@ -1145,6 +1145,8 @@ export class ZombieRoom extends DurableObject {
       player.y - victima.y,
       player.z - victima.z
     );
+    // Un campo de fuerza entre los dos: la garra pega contra la cúpula
+    if (distancia <= alcanceGarra && this.granadas.campoTapaGarra(player, victima)) return false;
 
     // Abrimos condicional: validamos la distancia contra el alcance de garra calculado en stats
     if (distancia <= alcanceGarra) {
@@ -1311,6 +1313,7 @@ export class ZombieRoom extends DurableObject {
       weapon: player.weapon,
       grenades: player.granadas || 0,
       grenadeCounts: { ...(player.granadasPorTipo || {}) },
+      fields: this.granadas.listaCampos(),
       // Abrimos contenedor objeto stats de progresión
       stats: {
         level: player.level,
@@ -1460,9 +1463,12 @@ export class ZombieRoom extends DurableObject {
           } // Cerramos condicional de validación numérica de move
 
           const dosPi = Math.PI * 2;
-          player.x = nx;
-          player.y = ny;
-          player.z = nz;
+          // Abrimos condicional: un zombie no puede meterse en un campo de fuerza (se queda donde estaba, pero puede mirar para otro lado)
+          if (this.granadas.campoDejaMover(player, nx, ny, nz, Boolean(msg.crouch))) {
+            player.x = nx;
+            player.y = ny;
+            player.z = nz;
+          } // Cerramos condicional de campo de fuerza
           player.yaw = Number.isFinite(nyaw) ? (((nyaw + Math.PI) % dosPi + dosPi) % dosPi - Math.PI) : 0;
           player.pitch = Number.isFinite(npitch) ? Math.max(-Math.PI / 2, Math.min(Math.PI / 2, npitch)) : 0;
           player.crouch = Boolean(msg.crouch);
@@ -1554,7 +1560,9 @@ export class ZombieRoom extends DurableObject {
               } // Cerramos condicional de slot ocupado
             } else if (typeof msg.weapon === "string" && Object.prototype.hasOwnProperty.call(CATALOGO_ARMAS_SERVIDOR, msg.weapon)) {
               const candidata = CATALOGO_ARMAS_SERVIDOR[msg.weapon];
-              if (candidata && rolPuedeUsarArma(player.role, candidata) && player.level >= candidata.minLevel) {
+              // Una granada que ya tiene la puede usar siempre (el modo Armageddon reparte campos de fuerza sin mirar el nivel)
+              const tieneNivel = candidata && (player.level >= candidata.minLevel || (candidata.tipo === "granada" && this.granadas.cantidad(player, candidata.id) > 0));
+              if (candidata && rolPuedeUsarArma(player.role, candidata) && tieneNivel) {
                 armaObjetivo = candidata;
                 cambioPorId = !candidata.soloRol; // la propia del rol no se guarda en el equipamiento
               } // Cerramos condicional de candidata válida
