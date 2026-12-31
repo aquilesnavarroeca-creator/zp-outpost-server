@@ -45,7 +45,7 @@ export const AJUSTES_BOTS = {
   // (reflejos, puntería, cabeza, Deagle y remate de cada bot se definen por clase en CLASES_BOT)
   punteriaCerca: 0.55,        // probabilidad base de acertar a quemarropa
   punteriaLejos: 0.14,        // probabilidad base de acertar a 2000 unidades
-  bunkersEnJuego: 8,
+  bunkersEnJuego: 10,          // escondites que se reparten entre los humanos (los 8 de siempre y los 2 del patio)
   grupoMin: 2, grupoMax: 3,
   probErrorHumano: 0.04,       // salir del bunker porque sí: casi nunca
   errorDuracionSeg: [5, 11],
